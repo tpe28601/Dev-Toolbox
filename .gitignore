@@ -15,6 +15,9 @@ dist/
 build/
 *.exe
 
+# Agent 規劃／會議草稿（本機文件，不進 repo）
+/docs/
+
 # 公司或個人專用的 gitleaks 規則（內含關鍵字，不能進 repo）
 .gitleaks.local.toml
 
