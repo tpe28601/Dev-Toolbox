@@ -16,3 +16,6 @@
 [submodule "tools/Script-Editor"]
 	path = tools/Script-Editor
 	url = https://github.com/tpe28601/script-editor.git
+[submodule "tools/Code-Flow"]
+	path = tools/Code-Flow
+	url = https://github.com/tpe28601/code-flow.git

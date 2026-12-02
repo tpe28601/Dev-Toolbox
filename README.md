@@ -8,6 +8,7 @@
 | [Agents Cfg Manager](https://github.com/tpe28601/cfg-manager) | AI agent 設定檔打包、還原、部署 | PowerShell |
 | [Key-Manager](https://github.com/tpe28601/key-manager) | SSH、GPG 金鑰管理 | Python |
 | [Build Runner](https://github.com/tpe28601/build-runner) | 本機建置、Recipe、Log、產出物與排程 | Python |
+| [Code Flow](https://github.com/tpe28601/code-flow) | 探索 BIOS 開機流程、函式關係與開機記錄 | Python |
 | [HLK Viewer](https://github.com/tpe28601/hlk-viewer) | Windows HLK 測試結果檢視與報表匯出（tkinter GUI，CLI-only 納入） | Python |
 | [Script-Editor](https://github.com/tpe28601/script-editor) | 拖曳區塊組合腳本，匯出免依賴的選單版 .bat 與 GUI 視窗版；自訂區塊與專案可打包成區塊包（`.sepack.json`）分享 | Python |
 

@@ -282,6 +282,8 @@
 /* 單行輸入框與下拉選單：膠囊外形（多行文字框維持圓角矩形） */
 :root[data-embedded][data-hub-bg=liquid] :is(input:not([type]), input[type=text], input[type=search], input[type=url], input[type=number], select):not(.tb-dp *) {
   border-radius: 999px; }
+:root[data-embedded][data-hub-bg=liquid] .cf-log-input textarea.tb-input {
+  border-radius: var(--tb-radius); }
 /* ----- 液態玻璃：嵌入工具的選取方塊、下拉清單、標籤與內層框（這些要有資料才會出現） ----- */
 /* 選取方塊（Build Runner「選擇 Workspace」）：膠囊玻璃；選取時保留工具原本的強調色底，邊框用強調色 */
 :root[data-embedded][data-hub-bg=liquid] .build-workspace-card {

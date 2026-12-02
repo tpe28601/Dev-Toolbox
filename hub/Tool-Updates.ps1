@@ -2,6 +2,7 @@
 $script:ToolReleaseRepos = @{
     'agents-cfg-manager' = 'tpe28601/cfg-manager'
     'build-runner' = 'tpe28601/build-runner'
+    'code-flow' = 'tpe28601/code-flow'
     'git-ref-manager' = 'tpe28601/git-ref-manager'
     'key-manager' = 'tpe28601/key-manager'
     'hlk-viewer' = 'tpe28601/hlk-viewer'
@@ -10,7 +11,7 @@ $script:ToolReleaseRepos = @{
 }
 $script:MaxToolZipBytes = 100MB
 $script:MaxToolManifestBytes = 16KB
-$script:PortablePythonToolIds = @('build-runner', 'hlk-viewer', 'key-manager', 'script-editor')
+$script:PortablePythonToolIds = @('build-runner', 'code-flow', 'hlk-viewer', 'key-manager', 'script-editor')
 
 function Get-ToolUpdateStore([string]$Root, [string]$DataRoot) {
     $sha = [Security.Cryptography.SHA256]::Create()
@@ -170,6 +171,7 @@ function Read-ToolReleaseManifest($Asset, [string]$Url) {
 function Get-CompatibleToolPython([string]$Exe, [string]$Id, [string]$Dependencies, [string]$Abi) {
     if (-not $Exe -or -not (Test-Path -LiteralPath $Exe -PathType Leaf)) { return }
     $probe = 'import os, sys, ssl; assert sys.version_info >= (3, 11)'
+    if ($Id -eq 'code-flow') { $probe = 'import os, sys, sqlite3, ssl; assert sys.version_info >= (3, 10)' }
     if ($Dependencies) { $probe += '; sys.path.insert(0, os.environ[''TB_PROBE_DEPS''])' }
     if ($Abi) { $probe += '; import sysconfig; assert sys.implementation.cache_tag + ''-'' + sysconfig.get_platform() == os.environ[''TB_PROBE_ABI'']' }
     if ($Id -eq 'hlk-viewer') { $probe += '; import tkinter; tkinter.Tcl()' }
@@ -468,7 +470,7 @@ function Write-ActiveToolVersion([string]$ToolStore, [string]$Version, [string]$
     } else { [IO.File]::Move($pending, $pointer) }
 }
 
-function Install-ToolRelease([string]$Store, $Tool, $Offer, [scriptblock]$BeforeSwitch, [scriptblock]$AfterSwitch, [scriptblock]$Recover, [switch]$SharePython) {
+function Install-ToolRelease([string]$Store, $Tool, $Offer, [scriptblock]$BeforeSwitch, [scriptblock]$AfterSwitch, [scriptblock]$Recover, [switch]$SharePython, [switch]$Standalone) {
     $version = ConvertTo-ToolVersion $Offer.version
     if (-not $script:ToolReleaseRepos.ContainsKey($Tool.Id) -or -not $version -or $version -le (ConvertTo-ToolVersion $Tool.Version)) {
         throw '找不到可安裝的新版。'
@@ -505,10 +507,11 @@ function Install-ToolRelease([string]$Store, $Tool, $Offer, [scriptblock]$Before
             $reference = $Offer.python
             if ((Split-Path -Leaf $Store) -eq 'updates') {
                 $prefix = [IO.Path]::GetFullPath($Store).TrimEnd('\') + '\'
-                if (-not $reference.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) {
+                if ($reference.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) {
+                    $reference = $reference.Substring($prefix.Length)
+                } elseif (-not ($Standalone -and $Tool.Id -eq 'code-flow')) {
                     throw '可攜版輕量套件需要此更新目錄內的共用 Python。'
                 }
-                $reference = $reference.Substring($prefix.Length)
             }
             [IO.File]::WriteAllText((Join-Path $payload '.hub-python'), $reference)
         } elseif ($Tool.Id -in $script:PortablePythonToolIds -and

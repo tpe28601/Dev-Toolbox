@@ -23,7 +23,7 @@ const els = {
 
 const TOOL_ICONS = {
   'git-ref-manager': 'git-branch', 'agents-cfg-manager': 'package', 'key-manager': 'key',
-  'build-runner': 'terminal', 'hlk-viewer': 'file-text', 'script-editor': 'file-code',
+  'build-runner': 'terminal', 'code-flow': 'git-branch', 'hlk-viewer': 'file-text', 'script-editor': 'file-code',
   'token-meter': 'gauge'
 };
 const ACCENT_NAMES = { blue: '藍', green: '綠', violet: '紫', orange: '橘', rose: '玫瑰' };
@@ -262,6 +262,7 @@ function createFrame(t) {
   const frame = el('iframe');
   frame.title = t.name || '工具畫面';
   frame.setAttribute('referrerpolicy', 'no-referrer');
+  frame.setAttribute('allow', 'fullscreen');   // 讓工具（例如 Code Flow）可以用瀏覽器全螢幕
   const origin = new URL(t.running.url).origin;
   const rec = { panel, frame, url: t.running.url, origin, loaded: false, timer: 0 };
   frame.addEventListener('load', () => {

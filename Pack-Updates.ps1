@@ -1,5 +1,5 @@
 param(
-    [ValidateSet('all', 'dev-toolbox', 'agents-cfg-manager', 'build-runner', 'git-ref-manager', 'hlk-viewer', 'key-manager', 'script-editor')]
+    [ValidateSet('all', 'dev-toolbox', 'agents-cfg-manager', 'build-runner', 'code-flow', 'git-ref-manager', 'hlk-viewer', 'key-manager', 'script-editor')]
     [string]$Package = 'all',
     [string]$Ref = 'HEAD',
     [string]$OutputDir = (Join-Path $PSScriptRoot 'dist\updates'),
@@ -31,6 +31,12 @@ $packages = [ordered]@{
         dir = 'tools/Build-Runner'
         python = $true
         files = @('Run-CLI.bat', 'Run-Web.bat', 'mcp_server.py', 'standalone_update.py', 'build_runner', 'examples', 'ui')
+    }
+    'code-flow' = @{
+        dir = 'tools/Code-Flow'
+        python = $true
+        files = @('Run-CLI.bat', 'Run-Web.bat', 'Run-MCP.bat', 'find-python.bat', 'mcp_server.py',
+            'standalone_update.py', 'code_flow', 'rules/edk2.json', 'ui')
     }
     'git-ref-manager' = @{
         dir = 'tools/Git-Ref-Manager'
@@ -134,11 +140,20 @@ foreach ($id in $selected) {
             Add-Type -AssemblyName System.IO.Compression.FileSystem
             $preview = Join-Path $staging 'preview'
             [void][IO.Directory]::CreateDirectory($preview)
-            foreach ($relative in ($files | Select-Object -Unique)) {
+            $previewFiles = $files | Select-Object -Unique
+            if ($id -eq 'code-flow') {
+                $previewFiles = & git -C $repo ls-files --full-name -- @files
+                if ($LASTEXITCODE -ne 0) { throw "Could not list tracked files for $id" }
+            }
+            foreach ($relative in $previewFiles) {
                 $source = Join-Path $repo $relative
                 $target = Join-Path $preview $relative
+                $item = Get-Item -LiteralPath $source
+                if ($id -eq 'code-flow' -and ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint))) {
+                    throw "Invalid working tree path: $id / $relative"
+                }
                 [void][IO.Directory]::CreateDirectory((Split-Path -Parent $target))
-                if ((Get-Item -LiteralPath $source).PSIsContainer) {
+                if ($item.PSIsContainer) {
                     [void][IO.Directory]::CreateDirectory($target)
                     & robocopy.exe $source $target /E /XJ /XD __pycache__ .pytest_cache .git .venv /XF '*.pyc' /NFL /NDL /NJH /NJS /NP | Out-Null
                     if ($LASTEXITCODE -ge 8) { throw "Could not copy $relative" }
@@ -157,7 +172,9 @@ foreach ($id in $selected) {
             if (-not (Test-Path -LiteralPath (Join-Path $expanded $path))) { throw "Missing package path: $id / $path" }
         }
         $metadata = [ordered]@{ version = $version; file = $zipName }
-        if ($id -ne 'dev-toolbox') { $metadata['minHub'] = $MinHub }
+        if ($id -ne 'dev-toolbox') {
+            $metadata['minHub'] = if ($id -eq 'code-flow' -and [version]$MinHub -lt [version]'0.5.6') { '0.5.6' } else { $MinHub }
+        }
         if ($config.python) {
             $metadata['liteFile'] = $liteName
             $metadata['portable'] = -not $LiteOnly

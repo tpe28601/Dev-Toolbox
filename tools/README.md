@@ -1,6 +1,6 @@
 # tools/
 
-四個工具都以 Git submodule 收錄，每個都指向該工具 repo 的 tag。Hub 依各工具目錄中的 `tool.json` 自動掃描。[Build Runner](Build-Runner/README.md) 目前固定在 `v0.1.0`。
+官方工具以 Git submodule 收錄。Hub 依各工具目錄中的 `tool.json` 自動掃描。Code Flow 的程式與使用說明見 [Code Flow](Code-Flow/README.md)。
 
 第一次加入（各工具 repo 建好、打好第一個 tag 之後執行一次）：
 

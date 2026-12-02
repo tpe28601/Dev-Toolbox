@@ -1,6 +1,7 @@
 ﻿$script:OfficialToolNames = [ordered]@{
     'agents-cfg-manager' = 'Agents Cfg Manager'
     'build-runner' = 'Build Runner'
+    'code-flow' = 'Code Flow'
     'git-ref-manager' = 'Git Ref Manager'
     'hlk-viewer' = 'HLK Viewer'
     'key-manager' = 'Key Manager'
