@@ -4,6 +4,13 @@
 
 ## [Unreleased]
 
+## [0.5.7] - 2026-12-10
+
+### 已修復
+- 用 py 啟動器啟動 Python 工具時改為顯式 `py -3`：無 BOM 腳本的 shebang `#!/usr/bin/env python3`
+  會讓 py.exe 沿 PATH 找 `python3`，撞到 Microsoft Store 佔位別名而「啟動即結束（exit 9009）」
+  （SWB List 经 Hub 啟動必掛，其他 python 工具同樣受影響）
+
 ## [0.5.6] - 2026-12-02
 
 - Code Flow 加入官方工具清單，可在 Hub 安裝、啟動與更新；依可用的共用 Python 選用輕量版或完整可攜版。

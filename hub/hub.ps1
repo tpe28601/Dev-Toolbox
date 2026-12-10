@@ -177,7 +177,10 @@ function Invoke-Run([string]$Id, [string[]]$ToolArgs) {
             $previousPythonPath = $env:PYTHONPATH
             try {
                 if ($dependencies) { $env:PYTHONPATH = $dependencies }
-                & $py $entry @ToolArgs
+                # py 啟動器顯式加 -3：shebang「#!/usr/bin/env python3」會讓 py.exe 沿
+                # PATH 找 python3，撞到 Microsoft Store 佔位別名（exit 9009）。
+                if ((Split-Path -Leaf $py) -imatch '^py\d*\.exe$') { & $py -3 $entry @ToolArgs }
+                else { & $py $entry @ToolArgs }
                 $script:RunCode = $LASTEXITCODE
             } finally { $env:PYTHONPATH = $previousPythonPath }
             return

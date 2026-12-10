@@ -318,6 +318,9 @@ function Start-ToolBegin([string]$Id) {
             if (-not $exe) { throw @{ code = 'ENV_MISSING'; message = '找不到 Python（建議在工具資料夾建立 .venv）' } }
             # Start-Process joins ArgumentList into one command line.
             $argList = @(('"{0}"' -f $entry), '--parent-pid', $PID, '--hub-origin', $hubOrigin)
+            # py 啟動器要顯式加 -3：無 BOM 腳本的 shebang「#!/usr/bin/env python3」會讓
+            # py.exe 改沿 PATH 找 python3，撞到 Microsoft Store 佔位別名（exit 9009）。
+            if ((Split-Path -Leaf $exe) -imatch '^py\d*\.exe$') { $argList = @('-3') + $argList }
         }
         'exe' {
             $exe = $entry
