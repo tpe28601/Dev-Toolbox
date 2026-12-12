@@ -4,6 +4,30 @@
 
 ## [Unreleased]
 
+### 新增
+- Hub 0.6.0 介面改版（ui-kit 4.0）：
+  - 預設風格改成「液態玻璃・輕量」；設定 → 外觀用 12 張風格預覽卡挑選（含深色專業、柔光、極光、粗框、終端機、紙本、霓虹、色塊），
+    選「經典」時才顯示 0.5.x 的 17 種配色。風格會同步到嵌入的工具；ui-kit 3.x 的工具改收最接近的舊配色。
+  - Ctrl+K 指令面板（側欄上方也有「搜尋…」）：搜尋工具、跳到頁面與設定分類、切換風格與深淺色、啟動／停止／更新工具。
+  - 側欄狀態點：綠色執行中、黃色有新版、灰色未啟動。
+  - 總覽：上方 4 個指標（執行中的工具、可以更新、今天的工作、今天失敗）；工具卡的開啟／啟動、停止、更新按鈕常駐；
+    「最近的工作」改成依日期分組的時間線。
+  - 工具頁工具列加「工具 › 名稱」。
+  - 設定頁改成左側選單：外觀、Python 直譯器、更新、進階、關於（網址 `?page=settings&tab=…`）。
+  - 新頁面「元件範例」：嵌入 ui-kit 示範頁，並列出 Hub 與各工具使用的 ui-kit 版本（`/api/tools` 每個工具多 `uiKit`）。
+  - 「深色專業」風格有底部狀態列。
+  - 液態玻璃（完整版）照 0.5.x 的液態玻璃重調：面板更透、只有側欄／對話框／選單做 7px 模糊加 SVG 折射（卡片不模糊）、左上鏡面高光與邊緣色散、膠囊形選取項與滑過的流動高光；修正設定頁左側選單在液態玻璃下變成一塊亮藍底。
+  - Hub 另外提供 `/tb-kit.js`、`/tb-dirpicker.js` 與 `/kit-demo/`（只允許 Hub 自己嵌入）；Hub 更新套件一併打包這些檔案。
+- ui-kit 4.0.0（尚未同步到各工具）：
+  - 風格軸 `data-style`：lite（液態玻璃・輕量，獨立開啟的預設）、liquid、flat、pro、soft、aurora、brutal、term、paper、neon、tonal，另有 classic 保留 3.x 外觀；`TbTheme.setStyle()`，Hub 可用網址參數 `style=` 或 postMessage 傳入。嵌在 Hub 時沒收到 style 就維持 classic，舊版 Hub 的 tool-theme.css 照常運作。
+  - 新檔 `tb-kit.js`：`tbDialog`／`tbConfirm`／`tbAlert`／`tbPrompt`（取代原生 confirm、alert、prompt）、`tbToast`、`tbTabs`、`tbLogView`、`tbJob`、`tbContext`、`tbMenu`、`tbResize`、`tbDrop`、`tbSortable`、`tbChips`、`tbSplit`、`tbSubnav`，以及 `[data-tb-copy]` 複製按鈕。
+  - 新樣式：頁首 `tb-appbar`＋情境選單 `tb-context`、設定頁 `tb-settings`、時間線、指標、欄位／值、骨架與轉圈、步驟精靈、檔案清單、差異檢視、commit 列、篩選工具列、執行中標籤。
+  - `tb-dirpicker.js` 加「最近用過」（`recentKey`、`TbDirPicker.attachRecent()`）；`tb-icons.js` 補 12 個圖示。
+  - 工具自己的主題按鈕加 `data-tb-theme-control`，嵌在 Hub 時自動隱藏。
+  - 3.x 的 class 全部保留；`<dialog class="tb-dialog">` 只有含 `.tb-dialog__content` 時才套 4.0 版面。
+  - 示範頁 `ui-kit/demo/demo.html` 改寫成 4.0 全部元件；`Sync-UiKit.ps1` 會一併複製 `tb-kit.js`。
+  - 嵌在 Hub 時，Hub 的舊配色（`bg`）只在 classic 下套用；`tb-kit.js` 與示範頁不再用 `style` 屬性（嚴格 CSP 也正常）。
+
 ## [0.5.7] - 2026-12-10
 
 ### 已修復

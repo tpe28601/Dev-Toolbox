@@ -622,6 +622,31 @@ function Get-Activity([int]$Limit) {
     return [pscustomobject]@{ ok = $true; result = $items }
 }
 
+# ui-kit.css 第一行的版本（「/* ui-kit 4.0.0 — …」）；依檔案時間快取，輪詢時不重複讀檔
+$script:UiKitVersionCache = @{}
+function Get-UiKitVersion([string]$CssPath) {
+    try {
+        $fi = New-Object System.IO.FileInfo $CssPath
+        if (-not $fi.Exists) { return '' }
+        $hit = $script:UiKitVersionCache[$CssPath]
+        if ($hit -and $hit.Ticks -eq $fi.LastWriteTimeUtc.Ticks) { return $hit.Version }
+        $buf = New-Object char[] 400
+        $sr = New-Object System.IO.StreamReader($CssPath, [System.Text.Encoding]::UTF8)
+        try { $n = $sr.Read($buf, 0, $buf.Length) } finally { $sr.Dispose() }
+        $head = [string]::new($buf, 0, $n)
+        $ver = if ($head -match 'ui-kit\s+v?(\d+\.\d+\.\d+)') { $Matches[1] } else { '' }
+        $script:UiKitVersionCache[$CssPath] = @{ Ticks = $fi.LastWriteTimeUtc.Ticks; Version = $ver }
+        return $ver
+    } catch { return '' }
+}
+
+# 工具用的 ui-kit 版本：預設在 ui\，tool.json 的 uiKitTarget 可指定別的資料夾（與 Sync-UiKit.ps1 相同）
+function Get-ToolUiKitVersion($t) {
+    if (-not $t.Installed -or -not $t.Dir -or $t.Source -eq 'link') { return '' }
+    $rel = if ($t.Manifest.uiKitTarget) { ([string]$t.Manifest.uiKitTarget) -replace '/', '\' } else { 'ui' }
+    return Get-UiKitVersion (Join-Path (Join-Path $t.Dir $rel) 'ui-kit.css')
+}
+
 function Get-ToolsView {
     $out = @()
     foreach ($t in @(Get-Tools)) {
@@ -655,6 +680,7 @@ function Get-ToolsView {
             desc      = if ($t.Installed) { [string]$t.Manifest.description } else { '' }
             port      = if ($t.Installed -and $t.Manifest.web) { [int]$t.Manifest.web.defaultPort } else { 0 }
             running   = $running
+            uiKit     = $(if ($local) { Get-ToolUiKitVersion $t } else { '' })
         }
     }
     return , $out
@@ -687,10 +713,12 @@ function Read-ClientRequest($hctx) {
     [pscustomobject]@{ Method = [string]$r.HttpMethod; RawUrl = [string]$r.RawUrl; Headers = $headers; Body = $body }
 }
 
-function Send-Response($hctx, [int]$code, [string]$contentType, [byte[]]$bodyBytes) {
+function Send-Response($hctx, [int]$code, [string]$contentType, [byte[]]$bodyBytes, [bool]$FrameSelf = $false) {
     if (-not $bodyBytes) { $bodyBytes = [byte[]]@() }
-    # Hub 是頂層頁面：frame-ancestors 'none'；iframe 載入本機工具 port 用 frame-src 放行
-    $csp = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-src http://127.0.0.1:* http://localhost:*; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+    # Hub 是頂層頁面：frame-ancestors 'none'；iframe 載入本機工具 port 用 frame-src 放行。
+    # 元件範例頁（/kit-demo/）例外：只允許被 Hub 自己（同 origin）嵌入。
+    $ancestors = if ($FrameSelf) { "'self'" } else { "'none'" }
+    $csp = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-src 'self' http://127.0.0.1:* http://localhost:*; base-uri 'none'; form-action 'none'; frame-ancestors $ancestors"
     $resp = $hctx.Response
     try {
         $resp.StatusCode = $code
@@ -737,6 +765,12 @@ function Get-StaticFile([string]$path) {
         '/ui-kit.css'  = @('ui-kit.css', 'text/css; charset=utf-8', $script:KitDir)
         '/tb-theme.js' = @('tb-theme.js', 'application/javascript; charset=utf-8', $script:KitDir)
         '/tb-icons.js' = @('tb-icons.js', 'application/javascript; charset=utf-8', $script:KitDir)
+        '/tb-kit.js'   = @('tb-kit.js', 'application/javascript; charset=utf-8', $script:KitDir)
+        '/tb-dirpicker.js' = @('tb-dirpicker.js', 'application/javascript; charset=utf-8', $script:KitDir)
+        # 元件範例頁（ui-kit\demo）：示範頁用 ../ui-kit.css 等相對路徑，剛好對到上面的根路徑
+        '/kit-demo/demo.html' = @('demo.html', 'text/html; charset=utf-8', (Join-Path $script:KitDir 'demo'))
+        '/kit-demo/demo.css'  = @('demo.css', 'text/css; charset=utf-8', (Join-Path $script:KitDir 'demo'))
+        '/kit-demo/demo.js'   = @('demo.js', 'application/javascript; charset=utf-8', (Join-Path $script:KitDir 'demo'))
         '/favicon.svg' = @('favicon.svg', 'image/svg+xml', $script:UiDir)
     }
     if (-not $map.Contains($path)) { return $null }
@@ -1272,7 +1306,8 @@ function Route-Request($req, $ctx) {
                     ok = $true; id = [string]$script:HubManifest.id; version = [string]$script:HubManifest.version
                     pid = $PID; port = $Port; uptimeSec = [int]((Get-Date) - $script:StartedAt).TotalSeconds
                     # 介面用來判斷伺服器是不是新程式（介面檔更新後、伺服器沒重開時提示）
-                    features = @('cleanup', 'hub-update-status', 'update-progress')
+                    features = @('cleanup', 'hub-update-status', 'update-progress', 'kit-demo')
+                    uiKit = Get-UiKitVersion (Join-Path $script:KitDir 'ui-kit.css')
                     runFrom = $script:HubRunFrom
                     updateStorage = if ($script:ToolUpdateStore -eq $script:HubLibraryStore) { 'local' } else { 'portable' }
                 })
@@ -1344,7 +1379,11 @@ function Route-Request($req, $ctx) {
             }
             default {
                 $f = Get-StaticFile $path
-                if ($f) { $ctx.Code = 200; $ctx.Type = $f.Type; $ctx.Bytes = $f.Bytes; return }
+                if ($f) {
+                    $ctx.Code = 200; $ctx.Type = $f.Type; $ctx.Bytes = $f.Bytes
+                    $ctx.FrameSelf = $path.StartsWith('/kit-demo/')
+                    return
+                }
                 Send-Text $ctx 404 "404 Not Found"
                 return
             }
@@ -1638,7 +1677,7 @@ function Handle-Client($hctx) {
             Set-ErrorJson $ctx $_
         }
         if ($ctx.Deferred) { [void]$script:Pending.Add(@{ H = $hctx; Ctx = $ctx }); return }
-        Send-Response $hctx ([int]$ctx.Code) ([string]$ctx.Type) ([byte[]]$ctx.Bytes)
+        Send-Response $hctx ([int]$ctx.Code) ([string]$ctx.Type) ([byte[]]$ctx.Bytes) ([bool]$ctx.FrameSelf)
     } catch {
         # 客戶端中斷之類，忽略
         try { $hctx.Response.Abort() } catch { }

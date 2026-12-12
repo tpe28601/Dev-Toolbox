@@ -26,6 +26,9 @@
         </div>
         <button class="tb-btn tb-btn--icon tb-btn--ghost hub-side-toggle" id="sideToggle" type="button" title="收合側欄" aria-label="收合側欄" aria-pressed="false"><i data-hub-icon="panel-left-close"></i></button>
       </div>
+      <button class="hub-search-btn" id="navSearch" type="button" title="搜尋工具、頁面與指令（Ctrl+K）" aria-label="搜尋（Ctrl+K）" aria-keyshortcuts="Control+K">
+        <i data-tb-icon="search"></i><span class="hub-search-btn__label">搜尋…</span><kbd class="hub-kbd">Ctrl K</kbd>
+      </button>
       <nav class="tb-nav hub-nav--page" aria-label="頁面">
         <a class="tb-nav__item" href="?page=dash" id="navDash" title="總覽"><i data-tb-icon="layout-dashboard" data-anim="pop"></i><span class="tb-nav__label">總覽</span></a>
       </nav>
@@ -33,6 +36,7 @@
       <nav class="tb-nav" id="toolNav" aria-label="工具"></nav>
       <div class="hub-side-bottom">
         <a class="tb-nav__item" href="?page=manage" id="navManage" title="管理工具"><i data-hub-icon="layers" data-anim="bounce"></i><span class="tb-nav__label">管理工具</span></a>
+        <a class="tb-nav__item" href="?page=kit" id="navKit" title="元件範例"><i data-tb-icon="palette" data-anim="pop"></i><span class="tb-nav__label">元件範例</span></a>
         <a class="tb-nav__item" href="#" id="navTheme" title="切換深淺色"><i data-tb-icon="monitor"></i><span class="tb-nav__label">主題</span></a>
         <a class="tb-nav__item" href="?page=settings" id="navSettings" title="設定"><i data-tb-icon="settings" data-anim="spin"></i><span class="tb-nav__label">設定</span></a>
         <button class="tb-nav__item hub-nav--danger" id="navShutdown" type="button" title="關閉 Hub（由 Hub 啟動的工具也會停止）"><i data-hub-icon="power" data-anim="pulse"></i><span class="tb-nav__label">關閉 HUB</span></button>
@@ -56,6 +60,8 @@
               <button class="tb-btn" id="dashRefresh" type="button" title="重新整理工具狀態"><i data-tb-icon="refresh-cw" data-anim="spin"></i>重新整理</button>
             </div>
           </div>
+          <div class="tb-metrics hub-metrics" id="dashMetrics" aria-label="摘要"></div>
+          <div class="hub-act-head" id="dashToolsHead"><i data-hub-icon="layers"></i><span>工具</span></div>
           <div class="hub-dash-grid" id="dashGrid"></div>
           <div class="hub-act-head tb-hidden" id="dashLinksHead"><i data-hub-icon="link"></i><span>連結</span></div>
           <div class="hub-dash-grid" id="dashLinks"></div>
@@ -66,7 +72,7 @@
             <a class="tb-btn tb-btn--primary" href="?page=manage"><i data-hub-icon="layers"></i>管理工具</a>
           </div>
           <div class="hub-act-head" id="dashActsHead"><i data-tb-icon="history"></i><span>最近的工作</span></div>
-          <div class="hub-act-list" id="dashActs"></div>
+          <ol class="tb-timeline hub-timeline" id="dashActs"></ol>
         </div>
       </section>
 
@@ -75,6 +81,7 @@
         <div class="tb-toolbar hub-toolbar">
           <div class="hub-toolbar__info">
             <div class="hub-toolbar__brand">
+              <span class="hub-crumb" aria-hidden="true">工具<i data-tb-icon="chevron-right" data-size="14"></i></span>
               <span class="tb-card__icon tb-hidden" id="toolIcon" aria-hidden="true"></span>
               <span class="hub-toolbar__name" id="toolName"></span>
             </div>
@@ -129,6 +136,32 @@
           <div class="hub-library-list" id="libraryList"></div>
         </div>
       </section>
+      <!-- 元件範例頁：ui-kit 4.0 示範頁（iframe，跟著 Hub 的風格）＋各工具用的 ui-kit 版本 -->
+      <section class="hub-page tb-hidden" id="pageKit">
+        <div class="tb-content hub-page-body hub-kit">
+          <div class="tb-page-head">
+            <div>
+              <h2 class="tb-page-head__title">元件範例</h2>
+              <div class="tb-page-head__sub">ui-kit 的元件與用法，做新工具或改版時照這裡的寫法。<span id="kitVersion"></span></div>
+            </div>
+            <div class="hub-head-actions">
+              <div class="tb-seg" role="tablist" aria-label="元件範例">
+                <button class="tb-seg__btn" type="button" role="tab" data-kit-tab="demo" aria-selected="true" aria-pressed="true"><i data-tb-icon="palette"></i>元件</button>
+                <button class="tb-seg__btn" type="button" role="tab" data-kit-tab="versions" aria-selected="false"><i data-hub-icon="layers"></i>各工具版本</button>
+              </div>
+              <button class="tb-btn tb-btn--icon" id="kitPopout" type="button" title="在新分頁開啟示範頁"><i data-tb-icon="external-link" data-anim="nudge"></i></button>
+            </div>
+          </div>
+          <div class="hub-kit__demo" id="kitDemo" data-kit-pane="demo"></div>
+          <div class="tb-card hub-kit__versions" id="kitVersions" data-kit-pane="versions" hidden>
+            <p class="tb-muted tb-small hub-kit__note">工具資料夾 ui/ui-kit.css 標頭的版本。低於 4.0 的工具嵌在 Hub 時看不到新風格，會改用最接近的舊配色；改版時執行 ui-kit\Sync-UiKit.ps1 更新複本。</p>
+            <div class="tb-table-wrap"><table class="tb-table hub-kit__table">
+              <thead><tr><th>工具</th><th>版本</th><th>ui-kit</th><th>狀態</th></tr></thead>
+              <tbody id="kitTable"></tbody>
+            </table></div>
+          </div>
+        </div>
+      </section>
       <section class="hub-page tb-hidden" id="pageSettings">
         <div class="tb-content hub-page-body">
           <div class="tb-page-head">
@@ -137,127 +170,174 @@
               <div class="tb-page-head__sub">存在 Hub 的資料夾；由 Hub 啟動的工具會自動套用。</div>
             </div>
           </div>
-          <div class="tb-grid tb-grid--2">
-            <div class="tb-card">
-              <h3 class="tb-section-title"><i data-tb-icon="sun"></i>外觀</h3>
-              <div class="tb-stack">
-                <div class="tb-field"><span class="tb-field__label">深淺色</span>
-                  <div class="tb-seg" role="group" aria-label="深淺色">
-                    <button class="tb-seg__btn" data-mode="light" type="button"><i data-tb-icon="sun" data-anim="spin"></i>淺色</button>
-                    <button class="tb-seg__btn" data-mode="dark" type="button"><i data-tb-icon="moon" data-anim="wiggle"></i>深色</button>
-                    <button class="tb-seg__btn" data-mode="system" type="button"><i data-tb-icon="monitor" data-anim="pop"></i>跟隨系統</button>
+          <div class="tb-settings hub-settings">
+            <nav class="tb-settings__nav" id="setNav" aria-label="設定分類">
+              <button class="tb-subnav__item" type="button" data-set="look"><i data-tb-icon="palette"></i>外觀</button>
+              <button class="tb-subnav__item" type="button" data-set="python"><i data-tb-icon="terminal"></i>Python 直譯器</button>
+              <button class="tb-subnav__item" type="button" data-set="update"><i data-tb-icon="refresh-cw"></i>更新</button>
+              <button class="tb-subnav__item" type="button" data-set="advanced"><i data-tb-icon="triangle-alert"></i>進階</button>
+              <button class="tb-subnav__item" type="button" data-set="about"><i data-tb-icon="info"></i>關於</button>
+            </nav>
+            <div class="hub-settings__body">
+            <section class="tb-settings__panel" data-set-panel="look">
+              <div class="tb-card">
+                <h3 class="tb-section-title"><i data-tb-icon="palette"></i>外觀</h3>
+                <div class="tb-stack">
+                  <div class="tb-field"><span class="tb-field__label">深淺色</span>
+                    <div class="tb-seg" role="group" aria-label="深淺色">
+                      <button class="tb-seg__btn" data-mode="light" type="button"><i data-tb-icon="sun" data-anim="spin"></i>淺色</button>
+                      <button class="tb-seg__btn" data-mode="dark" type="button"><i data-tb-icon="moon" data-anim="wiggle"></i>深色</button>
+                      <button class="tb-seg__btn" data-mode="system" type="button"><i data-tb-icon="monitor" data-anim="pop"></i>跟隨系統</button>
+                    </div>
+                  </div>
+                  <div class="tb-field"><span class="tb-field__label">風格</span>
+                    <div class="hub-looks" id="lookCards" role="radiogroup" aria-label="風格"></div>
+                    <span class="tb-field__hint">嵌入的工具會跟著換。還沒升到 ui-kit 4.0 的工具，會改用最接近的舊配色。</span>
+                  </div>
+                  <div class="tb-field"><span class="tb-field__label">強調色</span>
+                    <div class="tb-swatches" id="swatches" role="group" aria-label="強調色"></div>
+                    <span class="tb-field__hint">切換後，嵌入的工具會立即跟著變。</span>
+                  </div>
+                  <div class="tb-field tb-hidden" id="bgSeg"><span class="tb-field__label">經典風格的配色</span>
+                    <span class="tb-field__hint">風格選「經典」時才會用到，和 0.5.x 的 17 種主題風格相同。</span>
+                    <span class="tb-field__hint hub-bg-group">純色</span>
+                    <div class="tb-seg hub-seg-wrap" role="group" aria-label="主題風格：純色">
+                      <button class="tb-seg__btn" data-bg="graphite" type="button">石墨</button>
+                      <button class="tb-seg__btn" data-bg="warm" type="button">暖灰</button>
+                      <button class="tb-seg__btn" data-bg="nord" type="button">冷灰藍</button>
+                      <button class="tb-seg__btn" data-bg="contrast" type="button">高對比</button>
+                      <button class="tb-seg__btn" data-bg="black" type="button">純黑</button>
+                      <button class="tb-seg__btn" data-bg="plain" type="button">經典</button>
+                    </div>
+                    <span class="tb-field__hint hub-bg-group">質感</span>
+                    <div class="tb-seg hub-seg-wrap" role="group" aria-label="主題風格：質感">
+                      <button class="tb-seg__btn" data-bg="liquid" type="button">液態玻璃</button>
+                      <button class="tb-seg__btn" data-bg="glass" type="button">霧面玻璃</button>
+                      <button class="tb-seg__btn" data-bg="frost" type="button">磨砂</button>
+                      <button class="tb-seg__btn" data-bg="metal" type="button">金屬</button>
+                      <button class="tb-seg__btn" data-bg="pearl" type="button">珠光</button>
+                    </div>
+                    <span class="tb-field__hint hub-bg-group">紋理</span>
+                    <div class="tb-seg hub-seg-wrap" role="group" aria-label="主題風格：紋理">
+                      <button class="tb-seg__btn" data-bg="glow" type="button">光暈</button>
+                      <button class="tb-seg__btn" data-bg="grid" type="button">網格</button>
+                      <button class="tb-seg__btn" data-bg="dots" type="button">點陣</button>
+                      <button class="tb-seg__btn" data-bg="dusk" type="button">暮色</button>
+                      <button class="tb-seg__btn" data-bg="forest" type="button">森林</button>
+                      <button class="tb-seg__btn" data-bg="mono" type="button">黑白</button>
+                      <button class="tb-seg__btn" data-bg="cyber" type="button">霓虹</button>
+                    </div>
+                    <span class="tb-field__hint">配色會同步到嵌入的工具。</span>
                   </div>
                 </div>
-                <div class="tb-field"><span class="tb-field__label">強調色</span>
-                  <div class="tb-swatches" id="swatches" role="group" aria-label="強調色"></div>
-                  <span class="tb-field__hint">切換後，嵌入的工具會立即跟著變。</span>
-                </div>
-                <div class="tb-field" id="bgSeg"><span class="tb-field__label">主題風格</span>
-                  <span class="tb-field__hint hub-bg-group">純色</span>
-                  <div class="tb-seg hub-seg-wrap" role="group" aria-label="主題風格：純色">
-                    <button class="tb-seg__btn" data-bg="graphite" type="button">石墨</button>
-                    <button class="tb-seg__btn" data-bg="warm" type="button">暖灰</button>
-                    <button class="tb-seg__btn" data-bg="nord" type="button">冷灰藍</button>
-                    <button class="tb-seg__btn" data-bg="contrast" type="button">高對比</button>
-                    <button class="tb-seg__btn" data-bg="black" type="button">純黑</button>
-                    <button class="tb-seg__btn" data-bg="plain" type="button">經典</button>
+              </div>
+            </section>
+            <section class="tb-settings__panel" data-set-panel="python" hidden>
+              <div class="tb-card">
+                <h3 class="tb-section-title"><i data-tb-icon="terminal"></i>Python 直譯器</h3>
+                <div class="tb-stack">
+                  <label class="tb-choice"><input type="radio" name="pyMode" value="auto">
+                    <span><span class="tb-choice__title">自動偵測（建議）</span><br><span class="tb-choice__desc">依序找：DEVTOOLBOX_PYTHON → 工具的 .venv → py 啟動器 → PATH 上的 python</span></span></label>
+                  <div class="tb-list hub-py-list" id="pySources"></div>
+                  <label class="tb-choice"><input type="radio" name="pyMode" value="manual">
+                    <span><span class="tb-choice__title">指定路徑</span><br><span class="tb-choice__desc">優先於自動偵測，對所有 Python 工具生效（需要 3.11 以上）</span></span></label>
+                  <div class="tb-field tb-hidden" id="pyManual">
+                    <span class="tb-input-row">
+                      <input class="tb-input tb-input--mono" id="pyPath" placeholder="例：C:\Python312\python.exe" autocomplete="off">
+                      <button class="tb-btn" id="pyCheck" type="button"><i data-tb-icon="search" data-anim="pop"></i>檢查</button>
+                    </span>
+                    <span class="tb-field__hint" id="pyResult">貼上 python.exe 的完整路徑，按「檢查」確認版本。</span>
                   </div>
-                  <span class="tb-field__hint hub-bg-group">質感</span>
-                  <div class="tb-seg hub-seg-wrap" role="group" aria-label="主題風格：質感">
-                    <button class="tb-seg__btn" data-bg="liquid" type="button">液態玻璃</button>
-                    <button class="tb-seg__btn" data-bg="glass" type="button">霧面玻璃</button>
-                    <button class="tb-seg__btn" data-bg="frost" type="button">磨砂</button>
-                    <button class="tb-seg__btn" data-bg="metal" type="button">金屬</button>
-                    <button class="tb-seg__btn" data-bg="pearl" type="button">珠光</button>
+                  <div class="tb-row tb-row--end">
+                    <span class="tb-muted tb-small" id="pySaved"></span>
+                    <button class="tb-btn tb-btn--primary" id="pySave" type="button"><i data-tb-icon="save" data-anim="bounce"></i>儲存</button>
                   </div>
-                  <span class="tb-field__hint hub-bg-group">紋理</span>
-                  <div class="tb-seg hub-seg-wrap" role="group" aria-label="主題風格：紋理">
-                    <button class="tb-seg__btn" data-bg="glow" type="button">光暈</button>
-                    <button class="tb-seg__btn" data-bg="grid" type="button">網格</button>
-                    <button class="tb-seg__btn" data-bg="dots" type="button">點陣</button>
-                    <button class="tb-seg__btn" data-bg="dusk" type="button">暮色</button>
-                    <button class="tb-seg__btn" data-bg="forest" type="button">森林</button>
-                    <button class="tb-seg__btn" data-bg="mono" type="button">黑白</button>
-                    <button class="tb-seg__btn" data-bg="cyber" type="button">霓虹</button>
-                  </div>
-                  <span class="tb-field__hint">風格會同步到嵌入的工具。獨立開啟的工具依自己的深淺色設定顯示石墨主題。</span>
                 </div>
               </div>
-            </div>
-            <div class="tb-card">
-              <h3 class="tb-section-title"><i data-tb-icon="terminal"></i>Python 直譯器</h3>
-              <div class="tb-stack">
-                <label class="tb-choice"><input type="radio" name="pyMode" value="auto">
-                  <span><span class="tb-choice__title">自動偵測（建議）</span><br><span class="tb-choice__desc">依序找：DEVTOOLBOX_PYTHON → 工具的 .venv → py 啟動器 → PATH 上的 python</span></span></label>
-                <div class="tb-list hub-py-list" id="pySources"></div>
-                <label class="tb-choice"><input type="radio" name="pyMode" value="manual">
-                  <span><span class="tb-choice__title">指定路徑</span><br><span class="tb-choice__desc">優先於自動偵測，對所有 Python 工具生效（需要 3.11 以上）</span></span></label>
-                <div class="tb-field tb-hidden" id="pyManual">
-                  <span class="tb-input-row">
-                    <input class="tb-input tb-input--mono" id="pyPath" placeholder="例：C:\Python312\python.exe" autocomplete="off">
-                    <button class="tb-btn" id="pyCheck" type="button"><i data-tb-icon="search" data-anim="pop"></i>檢查</button>
-                  </span>
-                  <span class="tb-field__hint" id="pyResult">貼上 python.exe 的完整路徑，按「檢查」確認版本。</span>
+            </section>
+            <section class="tb-settings__panel" data-set-panel="update" hidden>
+            <div class="tb-card hub-advanced" id="cleanupCard">
+              <h3 class="tb-section-title"><i data-tb-icon="refresh-cw"></i>更新</h3>
+              <div class="hub-advanced__row">
+                <div>
+                  <div class="tb-choice__title">清理舊版檔案</div>
+                  <div class="tb-muted tb-small">Hub 更新工具（含 Hub 本體）時，舊版會留在更新資料夾。每個工具保留目前版與一個舊版，更早的版本可以清理。先預覽，預覽不會動到任何檔案。</div>
                 </div>
-                <div class="tb-row tb-row--end">
-                  <span class="tb-muted tb-small" id="pySaved"></span>
-                  <button class="tb-btn tb-btn--primary" id="pySave" type="button"><i data-tb-icon="save" data-anim="bounce"></i>儲存</button>
+                <button class="tb-btn" id="cleanupPreview" type="button"><i data-tb-icon="search" data-anim="pop"></i>預覽可清理的版本</button>
+              </div>
+              <p class="hub-cleanup__note tb-hidden" id="hubRestartNote">Hub 的介面已更新，但伺服器還是舊版程式：請關閉 Hub 後重新開啟，才能使用這張卡片的功能。</p>
+              <div class="hub-cleanup tb-hidden" id="cleanupBody" aria-live="polite"></div>
+            </div>
+            </section>
+            <section class="tb-settings__panel" data-set-panel="advanced" hidden>
+            <div class="tb-card hub-advanced">
+              <h3 class="tb-section-title"><i data-tb-icon="triangle-alert"></i>進階</h3>
+              <div class="hub-advanced__row">
+                <div>
+                  <div class="tb-choice__title">重設 Hub 設定</div>
+                  <div class="tb-muted tb-small">清除外觀、Python 路徑、匯入的本機工具登記、網站連結與「顯示在 Hub」設定。已安裝的工具程式與工具自己的資料都會保留。</div>
+                </div>
+                <button class="tb-btn tb-btn--danger" id="resetHubSettings" type="button">重設 Hub 設定</button>
+              </div>
+            </div>
+            </section>
+            <section class="tb-settings__panel" data-set-panel="about" hidden>
+            <div class="tb-card hub-advanced hub-about" id="aboutCard">
+              <h3 class="tb-section-title"><i data-tb-icon="info"></i>關於</h3>
+              <!-- 左：產品、版本與 Hub 本身的更新狀態；右：檢查更新／下載更新 -->
+              <div class="hub-about__head">
+                <span class="hub-library-icon" aria-hidden="true"><i data-tb-icon="terminal"></i></span>
+                <div class="hub-about__main">
+                  <div class="tb-choice__title">Dev-Toolbox Hub <span class="hub-update-ver" id="hubVerText"></span></div>
+                  <div class="tb-muted tb-small">本機開發工具的統一入口<span id="hubRunFrom"></span></div>
+                </div>
+                <div class="hub-update-actions">
+                  <span class="tb-badge hub-update-status" id="hubUpdateStatus" role="status">檢查中…</span>
+                  <button class="tb-btn" id="hubCheck" type="button"><i data-tb-icon="refresh-cw" data-anim="pop"></i>檢查更新</button>
+                  <button class="tb-btn tb-btn--primary tb-hidden" id="hubUpdate" type="button"></button>
                 </div>
               </div>
+              <dl class="hub-about__list">
+                <dt>作者</dt>
+                <dd>tpe28601</dd>
+                <dt>GitHub</dt>
+                <dd><a class="hub-about__link" href="https://github.com/tpe28601/Dev-Toolbox" target="_blank" rel="noopener noreferrer"><i data-hub-icon="github"></i>github.com/tpe28601/Dev-Toolbox</a></dd>
+                <dt>授權</dt>
+                <dd><span class="tb-badge">MIT License</span> <button class="hub-about__link" type="button" id="licenseOpen">查看授權條款</button></dd>
+              </dl>
             </div>
-          </div>
-          <div class="tb-card hub-advanced" id="cleanupCard">
-            <h3 class="tb-section-title"><i data-tb-icon="refresh-cw"></i>更新</h3>
-            <div class="hub-advanced__row">
-              <div>
-                <div class="tb-choice__title">清理舊版檔案</div>
-                <div class="tb-muted tb-small">Hub 更新工具（含 Hub 本體）時，舊版會留在更新資料夾。每個工具保留目前版與一個舊版，更早的版本可以清理。先預覽，預覽不會動到任何檔案。</div>
-              </div>
-              <button class="tb-btn" id="cleanupPreview" type="button"><i data-tb-icon="search" data-anim="pop"></i>預覽可清理的版本</button>
+            </section>
             </div>
-            <p class="hub-cleanup__note tb-hidden" id="hubRestartNote">Hub 的介面已更新，但伺服器還是舊版程式：請關閉 Hub 後重新開啟，才能使用這張卡片的功能。</p>
-            <div class="hub-cleanup tb-hidden" id="cleanupBody" aria-live="polite"></div>
-          </div>
-          <div class="tb-card hub-advanced">
-            <h3 class="tb-section-title"><i data-tb-icon="triangle-alert"></i>進階</h3>
-            <div class="hub-advanced__row">
-              <div>
-                <div class="tb-choice__title">重設 Hub 設定</div>
-                <div class="tb-muted tb-small">清除外觀、Python 路徑、匯入的本機工具登記、網站連結與「顯示在 Hub」設定。已安裝的工具程式與工具自己的資料都會保留。</div>
-              </div>
-              <button class="tb-btn tb-btn--danger" id="resetHubSettings" type="button">重設 Hub 設定</button>
-            </div>
-          </div>
-          <div class="tb-card hub-advanced hub-about" id="aboutCard">
-            <h3 class="tb-section-title"><i data-tb-icon="info"></i>關於</h3>
-            <!-- 左：產品、版本與 Hub 本身的更新狀態；右：檢查更新／下載更新 -->
-            <div class="hub-about__head">
-              <span class="hub-library-icon" aria-hidden="true"><i data-tb-icon="terminal"></i></span>
-              <div class="hub-about__main">
-                <div class="tb-choice__title">Dev-Toolbox Hub <span class="hub-update-ver" id="hubVerText"></span></div>
-                <div class="tb-muted tb-small">本機開發工具的統一入口<span id="hubRunFrom"></span></div>
-              </div>
-              <div class="hub-update-actions">
-                <span class="tb-badge hub-update-status" id="hubUpdateStatus" role="status">檢查中…</span>
-                <button class="tb-btn" id="hubCheck" type="button"><i data-tb-icon="refresh-cw" data-anim="pop"></i>檢查更新</button>
-                <button class="tb-btn tb-btn--primary tb-hidden" id="hubUpdate" type="button"></button>
-              </div>
-            </div>
-            <dl class="hub-about__list">
-              <dt>作者</dt>
-              <dd>tpe28601</dd>
-              <dt>GitHub</dt>
-              <dd><a class="hub-about__link" href="https://github.com/tpe28601/Dev-Toolbox" target="_blank" rel="noopener noreferrer"><i data-hub-icon="github"></i>github.com/tpe28601/Dev-Toolbox</a></dd>
-              <dt>授權</dt>
-              <dd><span class="tb-badge">MIT License</span> <button class="hub-about__link" type="button" id="licenseOpen">查看授權條款</button></dd>
-            </dl>
           </div>
         </div>
       </section>
+      <!-- 底部狀態列：只在「專業」風格顯示（Hub 位址、執行中工具、更新進度） -->
+      <footer class="hub-statusbar" id="statusBar" aria-label="狀態列">
+        <span class="hub-statusbar__item" id="sbHub"><i data-hub-icon="wifi" data-size="13"></i><span>Hub</span></span>
+        <span class="hub-statusbar__item" id="sbRun"><span class="tb-dot tb-dot--ok"></span><span>—</span></span>
+        <span class="hub-statusbar__item tb-hidden" id="sbJob"><i data-tb-icon="loader" data-size="13"></i><span></span></span>
+        <span class="hub-statusbar__spacer"></span>
+        <span class="hub-statusbar__item" id="sbLook"></span>
+        <button class="hub-statusbar__item hub-statusbar__btn" id="sbSearch" type="button" title="搜尋（Ctrl+K）"><i data-tb-icon="search" data-size="13"></i><span>Ctrl K</span></button>
+      </footer>
     </main>
   </div>
 
   <div class="tb-toast-area" id="toastArea" aria-live="polite"></div>
+
+  <!-- 指令面板（Ctrl+K）：搜尋工具、跳到頁面、切換風格與深淺色 -->
+  <dialog class="hub-palette" id="palette" aria-label="指令面板">
+    <div class="hub-palette__box">
+      <div class="hub-palette__input">
+        <i data-tb-icon="search"></i>
+        <input id="paletteInput" type="text" placeholder="搜尋工具、頁面或指令…" autocomplete="off" spellcheck="false"
+          role="combobox" aria-expanded="true" aria-controls="paletteList" aria-autocomplete="list">
+        <kbd class="hub-kbd">Esc</kbd>
+      </div>
+      <div class="hub-palette__list" id="paletteList" role="listbox" aria-label="結果"></div>
+      <div class="hub-palette__foot"><span><kbd class="hub-kbd">↑</kbd><kbd class="hub-kbd">↓</kbd> 選擇</span><span><kbd class="hub-kbd">Enter</kbd> 執行</span><span><kbd class="hub-kbd">Esc</kbd> 關閉</span></div>
+    </div>
+  </dialog>
 
   <!-- 液態玻璃的折射：只給 backdrop-filter: url(#hub-liquid) 用（Chromium）；其他瀏覽器忽略，退回純 CSS 高光 -->
   <svg class="hub-svg-defs" aria-hidden="true" focusable="false">

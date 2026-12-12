@@ -1,12 +1,18 @@
-/* 只給示範頁用的小調整 */
-.demo-ok { color: var(--tb-ok); }
-.demo-py-auto { margin-left: 28px; }
-.demo-danger { color: var(--tb-danger); }
-.demo-flow { display: flex; flex-direction: column; min-height: 100%; gap: 0; }
-.demo-flow .tb-jobpanel { margin-top: 24px; }
-.demo-icons { display: grid; gap: 8px; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); }
-.demo-icon { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 14px 6px 10px; }
-.demo-icon .tb-icon { width: 24px; height: 24px; }
-.demo-icon__name { font-size: var(--tb-fs-xs); color: var(--tb-muted); font-family: var(--tb-mono); text-align: center; word-break: break-all; }
-.demo-icon__anim { font-size: 10.5px; color: var(--tb-accent); }
-@media (max-width: 760px) { .demo-hide-sm { display: none; } }
+/* ui-kit 4.0 示範頁專用（不屬於 ui-kit） */
+.demo-sec { margin-bottom: var(--tb-space-6); scroll-margin-top: 8px; }
+.tb-main { gap: var(--tb-space-3); padding-top: 0; }
+.demo-code { margin: 0; padding: 10px 12px; border-radius: var(--tb-radius); background: var(--tb-code-bg); color: var(--tb-muted); font: var(--tb-fs-xs)/1.6 var(--tb-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.demo-two { display: grid; grid-template-columns: 2fr 1fr; gap: var(--tb-space-3); align-items: start; }
+.demo-video { flex: 1; display: grid; place-items: center; border-radius: var(--tb-radius-lg); background: repeating-linear-gradient(45deg, var(--tb-surface-2) 0 12px, var(--tb-surface-3) 12px 24px); color: var(--tb-muted); font-weight: 600; }
+.demo-tall { height: 900px; border-radius: var(--tb-radius); background: linear-gradient(var(--tb-surface-2), var(--tb-surface-3)); }
+#logA { height: 300px; }
+#logA .tb-logview__body { height: auto; }
+@media (max-width: 640px) { .demo-two { grid-template-columns: 1fr; } }
+
+/* 示範頁不用 style 屬性：嵌在 Hub（CSP style-src 'self'）時也能正常顯示 */
+.demo-split { height: 260px; }
+.demo-flex1 { flex: 1; }
+.demo-mt { margin-top: var(--tb-space-4); }
+.demo-wauto { width: auto; }
+.demo-embedded-only { display: none; margin: 0; }
+:root[data-embedded] .demo-embedded-only { display: block; }

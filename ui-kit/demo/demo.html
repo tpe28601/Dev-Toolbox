@@ -3,263 +3,295 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="theme-color" content="#f3f5f9">
-<title>Dev-Toolbox ui-kit 3.0 示範</title>
+<meta name="theme-color" content="#edf1f8">
+<title>Dev-Toolbox ui-kit 4.0 示範</title>
 <link rel="stylesheet" href="../ui-kit.css">
 <link rel="stylesheet" href="demo.css">
 <script src="../tb-theme.js"></script>
 </head>
 <body class="tb-app">
 <div class="tb-shell">
-  <!-- 側欄：Key Manager 風格的浮動卡片；窄視窗收成圖示列，再窄變成上方橫列 -->
   <aside class="tb-side">
     <div class="tb-brand">
       <span class="tb-brand__logo"><i data-tb-icon="package" data-size="18"></i></span>
       <div class="tb-brand__text">
-        <div class="tb-brand__name">Dev-Toolbox</div>
-        <div class="tb-brand__sub">ui-kit 3.0 示範</div>
+        <div class="tb-brand__name">ui-kit 4.0</div>
+        <div class="tb-brand__sub">元件示範</div>
       </div>
     </div>
     <nav class="tb-nav" id="nav">
-      <a class="tb-nav__item" href="#overview" aria-current="page" title="總覽"><i data-tb-icon="layout-dashboard" data-anim="pop"></i><span class="tb-nav__label">總覽</span></a>
-      <a class="tb-nav__item" href="#components" title="元件"><i data-tb-icon="square" data-anim="wiggle"></i><span class="tb-nav__label">元件</span></a>
-      <a class="tb-nav__item" href="#workflow" title="工作流程"><i data-tb-icon="git-branch" data-anim="draw"></i><span class="tb-nav__label">工作流程</span></a>
-      <a class="tb-nav__item" href="#dialogs" title="對話框與提示"><i data-tb-icon="info" data-anim="bounce"></i><span class="tb-nav__label">對話框與提示</span></a>
-      <a class="tb-nav__item" href="#icons" title="圖標"><i data-tb-icon="eye" data-anim="pop"></i><span class="tb-nav__label">圖標</span></a>
-      <a class="tb-nav__item" href="#settings" title="設定"><i data-tb-icon="settings" data-anim="spin"></i><span class="tb-nav__label">設定</span></a>
+      <a class="tb-nav__item" href="#sec-style" aria-current="page"><i data-tb-icon="palette" data-anim="pop"></i><span class="tb-nav__label">風格</span></a>
+      <a class="tb-nav__item" href="#sec-basic"><i data-tb-icon="square" data-anim="wiggle"></i><span class="tb-nav__label">基本元件</span></a>
+      <a class="tb-nav__item" href="#sec-dialog"><i data-tb-icon="info" data-anim="bounce"></i><span class="tb-nav__label">對話框與通知</span></a>
+      <a class="tb-nav__item" href="#sec-log"><i data-tb-icon="terminal" data-anim="nudge"></i><span class="tb-nav__label">log 與背景工作</span></a>
+      <a class="tb-nav__item" href="#sec-layout"><i data-tb-icon="layout-dashboard" data-anim="pop"></i><span class="tb-nav__label">版面</span></a>
+      <a class="tb-nav__item" href="#sec-list"><i data-tb-icon="menu" data-anim="nudge"></i><span class="tb-nav__label">清單與拖放</span></a>
+      <a class="tb-nav__item" href="#sec-data"><i data-tb-icon="file-text" data-anim="draw"></i><span class="tb-nav__label">資料顯示</span></a>
     </nav>
-    <div class="tb-side__foot">滑過按鈕、卡片、清單都會出現強調色框與圖標小動畫。<br>試著把視窗拉窄。</div>
+    <div class="tb-side__foot">正本在 Dev-Toolbox/ui-kit。<br>每個區塊下方都有用法。</div>
   </aside>
 
   <main class="tb-main">
-    <div class="tb-toolbar">
-      <span class="tb-muted tb-small" id="crumb">總覽</span>
-      <span class="tb-spacer"></span>
-      <div class="tb-seg" role="group" aria-label="深淺色">
-        <button class="tb-seg__btn" data-mode="light" title="淺色"><i data-tb-icon="sun" data-anim="spin"></i><span class="demo-hide-sm">淺色</span></button>
-        <button class="tb-seg__btn" data-mode="dark" title="深色"><i data-tb-icon="moon" data-anim="wiggle"></i><span class="demo-hide-sm">深色</span></button>
-        <button class="tb-seg__btn" data-mode="system" title="跟隨系統"><i data-tb-icon="monitor" data-anim="pop"></i><span class="demo-hide-sm">系統</span></button>
+    <!-- 頁首：標題＋情境選單＋服務狀態；嵌在 Hub 時自動藏標題與主題鈕 -->
+    <header class="tb-appbar">
+      <div class="tb-appbar__brand"><span class="tb-appbar__title">元件示範</span><span class="tb-appbar__ver">ui-kit 4.0.0</span></div>
+      <div class="tb-appbar__end">
+        <label class="tb-context"><span class="tb-context__label">目前 SUT</span><span class="tb-dot"></span>
+          <select id="ctx">
+            <option value="sut-a" data-status="ok">SUT-A（192.168.1.21）</option>
+            <option value="sut-b" data-status="warn">SUT-B（192.168.1.22）</option>
+            <option value="sut-c" data-status="danger">SUT-C（離線）</option>
+          </select>
+        </label>
+        <span class="tb-svc"><span class="tb-dot tb-dot--ok"></span>服務正常</span>
+        <button class="tb-btn tb-btn--ghost tb-btn--icon" id="modeBtn" data-tb-theme-control title="切換深淺色"><i data-tb-icon="moon"></i></button>
       </div>
-      <div class="tb-swatches" role="group" aria-label="強調色" id="swatches"></div>
-    </div>
+    </header>
 
-    <div class="tb-content">
-      <!-- ===================== 總覽 ===================== -->
-      <section class="demo-page" id="page-overview">
-        <div class="tb-page-head">
-          <div>
-            <h1 class="tb-page-head__title">總覽</h1>
-            <div class="tb-page-head__sub">Key Manager 的卡片外觀，搭配 Agents Cfg Manager 的滑過框線互動。</div>
+    <div class="tb-content" id="content">
+
+      <!-- ============ 風格 ============ -->
+      <section class="demo-sec" id="sec-style">
+        <div class="tb-page-head"><div><h1 class="tb-page-head__title">風格</h1>
+          <div class="tb-page-head__sub">同一份 HTML，只換 <code>data-style</code>。預設是 A1 液態玻璃・輕量；classic 是 3.x 外觀。</div></div></div>
+        <div class="tb-card tb-stack">
+          <p class="tb-muted tb-small demo-embedded-only">嵌在 Hub 裡時，風格、深淺色與強調色跟著 Hub（從 Hub 的設定 → 外觀，或 Ctrl+K 切換）。</p>
+          <div class="tb-chips" id="styleChips" data-tb-theme-control></div>
+          <div class="tb-row" data-tb-theme-control>
+            <div class="tb-seg" role="group" aria-label="深淺色" id="modeSeg">
+              <button class="tb-seg__btn" data-mode="light"><i data-tb-icon="sun"></i>淺色</button>
+              <button class="tb-seg__btn" data-mode="dark"><i data-tb-icon="moon"></i>深色</button>
+              <button class="tb-seg__btn" data-mode="system"><i data-tb-icon="monitor"></i>系統</button>
+            </div>
+            <div class="tb-swatches" role="group" aria-label="強調色" id="swatches"></div>
           </div>
-          <span class="tb-spacer"></span>
-          <button class="tb-btn"><i data-tb-icon="refresh-cw" data-anim="spin"></i>重新整理</button>
-        </div>
-        <div class="tb-grid">
-          <div class="tb-card tb-card--interactive">
-            <div class="tb-card__head"><span class="tb-card__icon"><i data-tb-icon="git-branch" data-anim="draw"></i></span><span class="tb-card__label">Git Ref Manager</span><span class="tb-spacer"></span><span class="tb-dot tb-dot--ok"></span></div>
-            <div class="tb-card__value">執行中</div>
-            <div class="tb-muted tb-small">127.0.0.1:8756 · v3.1.1</div>
-          </div>
-          <div class="tb-card tb-card--interactive">
-            <div class="tb-card__head"><span class="tb-card__icon"><i data-tb-icon="package" data-anim="bounce"></i></span><span class="tb-card__label">Agents Cfg Manager</span><span class="tb-spacer"></span><span class="tb-dot tb-dot--busy"></span></div>
-            <div class="tb-card__value">啟動中…</div>
-            <div class="tb-muted tb-small">等待 READY</div>
-          </div>
-          <div class="tb-card tb-card--interactive">
-            <div class="tb-card__head"><span class="tb-card__icon"><i data-tb-icon="key" data-anim="wiggle"></i></span><span class="tb-card__label">Key Manager</span><span class="tb-spacer"></span><span class="tb-dot"></span></div>
-            <div class="tb-card__value">未啟動</div>
-            <div class="tb-muted tb-small">Python 3.12（自動偵測）</div>
-          </div>
-        </div>
-        <h2 class="tb-section-title" style="margin-top:24px"><i data-tb-icon="history"></i>最近的工作</h2>
-        <div class="tb-list">
-          <div class="tb-list__item">
-            <i data-tb-icon="circle-check" class="tb-icon--lg demo-ok"></i>
-            <div class="tb-list__main"><div class="tb-list__title">本地同步：MyProject → MyProject_2</div><div class="tb-list__sub">更新 42 個 ref，略過 3 個 · 2 分鐘前</div></div>
-            <span class="tb-badge tb-badge--warn">成功但有略過</span>
-            <div class="tb-list__actions"><button class="tb-btn tb-btn--ghost tb-btn--icon tb-btn--sm" title="查看紀錄"><i data-tb-icon="eye" data-anim="pop"></i></button><button class="tb-btn tb-btn--ghost tb-btn--icon tb-btn--sm" title="再執行一次"><i data-tb-icon="refresh-cw" data-anim="spin"></i></button></div>
-          </div>
-          <div class="tb-list__item">
-            <i data-tb-icon="circle-x" class="tb-icon--lg demo-danger"></i>
-            <div class="tb-list__main"><div class="tb-list__title">打包設定檔</div><div class="tb-list__sub">找不到來源資料夾 · 1 小時前</div></div>
-            <span class="tb-badge tb-badge--danger">失敗</span>
-            <div class="tb-list__actions"><button class="tb-btn tb-btn--ghost tb-btn--icon tb-btn--sm" title="查看紀錄"><i data-tb-icon="eye" data-anim="pop"></i></button></div>
-          </div>
+          <pre class="demo-code">TbTheme.setStyle('lite')   // lite liquid flat pro soft aurora brutal term paper neon tonal classic
+TbTheme.get()              // { mode, resolved, accent, style }
+// 嵌在 Hub 時由 Hub 決定：iframe 網址帶 style=…，或 postMessage({ type: 'tb-theme', style })
+// 工具自己的主題按鈕加 data-tb-theme-control，嵌入時會自動藏起來</pre>
         </div>
       </section>
 
-      <!-- ===================== 元件 ===================== -->
-      <section class="demo-page tb-hidden" id="page-components">
-        <div class="tb-page-head"><div><h1 class="tb-page-head__title">元件</h1><div class="tb-page-head__sub">所有工具共用同一份；工具自己的 CSS 只放版面微調。</div></div></div>
+      <!-- ============ 基本元件 ============ -->
+      <section class="demo-sec" id="sec-basic">
+        <h2 class="tb-section-title"><i data-tb-icon="square"></i>基本元件</h2>
         <div class="tb-grid tb-grid--2">
-          <div class="tb-card">
-            <h2 class="tb-section-title"><i data-tb-icon="square"></i>按鈕</h2>
+          <div class="tb-card tb-stack">
+            <div class="tb-card__label">按鈕</div>
             <div class="tb-row">
-              <button class="tb-btn tb-btn--primary"><i data-tb-icon="play" data-anim="nudge"></i>執行</button>
-              <button class="tb-btn"><i data-tb-icon="eye" data-anim="pop"></i>預覽（Dry-Run）</button>
+              <button class="tb-btn tb-btn--primary"><i data-tb-icon="play" data-anim="nudge"></i>開始建置</button>
+              <button class="tb-btn"><i data-tb-icon="refresh-cw" data-anim="spin"></i>重新整理</button>
               <button class="tb-btn tb-btn--danger"><i data-tb-icon="trash-2" data-anim="wiggle"></i>刪除</button>
-              <button class="tb-btn tb-btn--ghost"><i data-tb-icon="circle-help" data-anim="bounce"></i>說明</button>
-              <button class="tb-btn tb-btn--icon" title="瀏覽"><i data-tb-icon="folder-open" data-anim="bounce"></i></button>
-              <button class="tb-btn" disabled>停用</button>
-              <button class="tb-btn is-busy" id="busyBtn"><i data-tb-icon="loader"></i>處理中</button>
+              <button class="tb-btn tb-btn--ghost">取消</button>
+              <button class="tb-btn tb-btn--icon" title="更多" id="menuBtn"><i data-tb-icon="ellipsis"></i></button>
+              <button class="tb-btn is-busy"><i data-tb-icon="download"></i>下載中</button>
             </div>
-            <div class="tb-row" style="margin-top:12px">
-              <button class="tb-btn tb-btn--sm"><i data-tb-icon="plus" data-anim="pop"></i>新增目的 Repo</button>
-              <button class="tb-btn tb-btn--sm tb-btn--ghost"><i data-tb-icon="copy" data-anim="pop"></i>複製</button>
-              <button class="tb-btn tb-btn--sm tb-btn--ghost"><i data-tb-icon="download" data-anim="bounce"></i>匯出</button>
+            <div class="tb-card__label">分頁（tbTabs：方向鍵切換、記住上次）</div>
+            <div class="tb-tabs" id="tabsA">
+              <button class="tb-tab" data-tab="tp-1">設定檔</button>
+              <button class="tb-tab" data-tab="tp-2">歷史</button>
+              <button class="tb-tab" data-tab="tp-3">說明</button>
             </div>
+            <div id="tp-1" class="tb-muted">這是「設定檔」分頁的內容。</div>
+            <div id="tp-2" class="tb-muted">這是「歷史」分頁的內容。</div>
+            <div id="tp-3" class="tb-muted">這是「說明」分頁的內容。</div>
+            <div class="tb-tabs tb-tabs--line" id="tabsB">
+              <button class="tb-tab" data-tab="tl-1">線條樣式</button>
+              <button class="tb-tab" data-tab="tl-2">第二頁</button>
+            </div>
+            <div id="tl-1" class="tb-muted"><code>.tb-tabs--line</code> 適合放在卡片裡。</div>
+            <div id="tl-2" class="tb-muted">第二頁。</div>
           </div>
-          <div class="tb-card">
-            <h2 class="tb-section-title"><i data-tb-icon="bookmark"></i>分頁與狀態</h2>
-            <div class="tb-tabs" role="tablist" id="demoTabs">
-              <button class="tb-tab" role="tab" aria-selected="true">本地同步</button>
-              <button class="tb-tab" role="tab" aria-selected="false">Fetch Origin</button>
-              <button class="tb-tab" role="tab" aria-selected="false">Worktree</button>
+          <div class="tb-card tb-stack">
+            <div class="tb-card__label">表單</div>
+            <div class="tb-field"><label class="tb-field__label" for="f1">專案名稱</label><input id="f1" class="tb-input" value="MyPlatform"></div>
+            <div class="tb-field"><label class="tb-field__label" for="f2">輸出資料夾（tb-dirpicker 最近用過）</label>
+              <div class="tb-input-row"><input id="f2" class="tb-input tb-input--mono" placeholder="D:\Work\Output"><button class="tb-btn" id="browse"><i data-tb-icon="folder-open"></i>瀏覽</button></div>
             </div>
-            <div class="tb-row">
-              <span class="tb-badge tb-badge--ok"><span class="tb-dot tb-dot--ok"></span>連線正常</span>
-              <span class="tb-badge tb-badge--warn">略過 3</span>
-              <span class="tb-badge tb-badge--danger">失敗</span>
-              <span class="tb-badge tb-badge--accent">v3.1.1</span>
-              <span class="tb-badge tb-badge--dry">dry-run</span>
+            <div class="tb-field"><label class="tb-field__label" for="f3">版本號</label><input id="f3" class="tb-input is-invalid" value="1.2"><div class="tb-field__error">格式要是 x.y.z</div></div>
+            <div class="tb-row"><label class="tb-switch"><input type="checkbox" checked>完成後通知</label><label class="tb-check"><input type="checkbox">乾跑</label></div>
+            <div class="tb-card__label">篩選標籤（多選／單選／唯讀）</div>
+            <div class="tb-chips" id="chipsMulti">
+              <button class="tb-chip" data-value="*">全部 <span class="tb-chip__n">128</span></button>
+              <button class="tb-chip" data-value="fail">失敗 <span class="tb-chip__n">6</span></button>
+              <button class="tb-chip" data-value="warn">警告 <span class="tb-chip__n">14</span></button>
+              <button class="tb-chip" data-value="pass">通過 <span class="tb-chip__n">108</span></button>
             </div>
-            <div class="tb-progress" style="margin-top:14px"><div class="tb-progress__bar" style="width:62%"></div></div>
-            <div class="tb-progress tb-progress--indeterminate" style="margin-top:10px"><div class="tb-progress__bar"></div></div>
-          </div>
-          <div class="tb-card">
-            <h2 class="tb-section-title"><i data-tb-icon="file-code"></i>表單</h2>
-            <div class="tb-stack">
-              <label class="tb-field"><span class="tb-field__label">Repo A（來源）</span>
-                <span class="tb-input-row"><input class="tb-input tb-input--mono" placeholder="例：D:\MyProject"><button class="tb-btn tb-btn--icon" title="瀏覽"><i data-tb-icon="folder-open" data-anim="bounce"></i></button></span>
-                <span class="tb-field__hint">按 Enter 立即驗證</span></label>
-              <label class="tb-field"><span class="tb-field__label">檔名格式</span><input class="tb-input is-invalid" value="agents-cfg_<ts>"><span class="tb-field__error">缺少副檔名 .zip</span></label>
-              <label class="tb-field"><span class="tb-field__label">範圍</span><select class="tb-select"><option>載入內建範圍…</option><option>只有 opencode.json</option></select></label>
-              <div class="tb-row">
-                <label class="tb-check"><input type="checkbox" checked>同步 refs/remotes/origin/*</label>
-                <label class="tb-check"><input type="checkbox">備份本地 Branch</label>
-                <label class="tb-switch"><input type="checkbox" checked>自動捲動</label>
-              </div>
+            <div class="tb-chips" id="chipsSingle">
+              <button class="tb-chip" data-value="x64" aria-pressed="true">x64</button>
+              <button class="tb-chip" data-value="arm">ARM64</button>
             </div>
-          </div>
-          <div class="tb-card">
-            <h2 class="tb-section-title"><i data-tb-icon="layout-dashboard"></i>表格與提示框</h2>
-            <div class="tb-table-wrap">
-              <table class="tb-table">
-                <thead><tr><th>Ref</th><th>A</th><th>B</th><th>動作</th></tr></thead>
-                <tbody>
-                  <tr><td class="tb-mono">origin/main</td><td class="tb-mono">a1b2c3d</td><td class="tb-mono">9f8e7d6</td><td><span class="tb-badge tb-badge--accent">更新</span></td></tr>
-                  <tr><td class="tb-mono">origin/feature/x</td><td class="tb-mono">44aa21e</td><td class="tb-muted">—</td><td><span class="tb-badge tb-badge--ok">新增</span></td></tr>
-                  <tr><td class="tb-mono">origin/a/b</td><td class="tb-mono">0c0ffee</td><td class="tb-mono">D/F 衝突</td><td><span class="tb-badge tb-badge--warn">略過</span></td></tr>
-                </tbody>
-              </table>
-            </div>
-            <div class="tb-stack" style="margin-top:12px">
-              <div class="tb-callout"><i data-tb-icon="info"></i><div>執行前會先預覽差異，確認後才寫入。</div></div>
-              <div class="tb-callout tb-callout--warn"><i data-tb-icon="triangle-alert"></i><div>B 的 origin URL 與 A 不同。</div></div>
+            <div class="tb-chips" id="chipsStatic">
+              <span class="tb-chip" data-value="k1">id_ed25519</span><span class="tb-chip" data-value="k2">github.com <span class="tb-chip__x" role="button" aria-label="移除">✕</span></span>
             </div>
           </div>
         </div>
       </section>
 
-      <!-- ===================== 工作流程（Git Ref Manager 的版面＋底部工作面板） ===================== -->
-      <section class="demo-page tb-hidden" id="page-workflow">
-        <div class="demo-flow">
-          <div class="tb-page-head"><div><h1 class="tb-page-head__title">本地同步</h1><div class="tb-page-head__sub">Git Ref Manager 的版面：分頁＋表單＋底部工作面板。流程固定為「填寫 → 預覽 → 執行」。</div></div></div>
-          <div class="tb-tabs" role="tablist">
-            <button class="tb-tab" role="tab" aria-selected="true"><i data-tb-icon="refresh-cw" data-anim="spin"></i>本地同步</button>
-            <button class="tb-tab" role="tab" aria-selected="false"><i data-tb-icon="download" data-anim="bounce"></i>Fetch Origin</button>
-            <button class="tb-tab" role="tab" aria-selected="false"><i data-tb-icon="git-branch" data-anim="draw"></i>Worktree</button>
-            <span class="tb-spacer"></span>
-            <button class="tb-btn tb-btn--ghost tb-btn--sm"><i data-tb-icon="bookmark" data-anim="bounce"></i>設定檔</button>
-            <button class="tb-btn tb-btn--ghost tb-btn--sm"><i data-tb-icon="circle-help" data-anim="bounce"></i>功能說明</button>
-          </div>
-          <div class="tb-grid tb-grid--2">
-            <label class="tb-field"><span class="tb-field__label">Repo A（來源）</span><span class="tb-input-row"><input class="tb-input tb-input--mono" value="D:\MyProject"><button class="tb-btn tb-btn--icon"><i data-tb-icon="folder-open" data-anim="bounce"></i></button></span><span class="tb-field__hint"><span class="tb-dot tb-dot--ok"></span> main · origin 一致</span></label>
-            <div class="tb-field"><span class="tb-field__label">Repo B（目的，可多個）</span>
-              <div class="tb-list">
-                <div class="tb-list__item"><i data-tb-icon="hard-drive"></i><div class="tb-list__main"><div class="tb-list__title tb-mono">D:\MyProject_2</div></div><div class="tb-list__actions"><button class="tb-btn tb-btn--ghost tb-btn--icon tb-btn--sm" title="移除"><i data-tb-icon="x"></i></button></div></div>
-              </div>
-              <div><button class="tb-btn tb-btn--sm"><i data-tb-icon="plus" data-anim="pop"></i>新增目的 Repo</button></div>
-            </div>
-          </div>
-          <div class="tb-row" style="margin:16px 0">
-            <label class="tb-check"><input type="checkbox" checked>同步 refs/remotes/origin/*</label>
-            <label class="tb-check"><input type="checkbox">備份本地 Branch → refs/sync/source-heads/*</label>
-            <label class="tb-check"><input type="checkbox" checked>遞迴處理已初始化的 Submodule</label>
-          </div>
-          <div class="tb-row">
-            <button class="tb-btn" id="previewBtn"><i data-tb-icon="eye" data-anim="pop"></i>預覽差異</button>
-            <button class="tb-btn tb-btn--primary" id="runBtn"><i data-tb-icon="play" data-anim="nudge"></i>一鍵同步</button>
-            <label class="tb-check"><input type="checkbox">force（origin 不同仍執行）</label>
-          </div>
-
-          <div class="tb-jobpanel" id="job">
-            <div class="tb-jobpanel__head">
-              <span class="tb-jobpanel__title">工作面板</span>
-              <span class="tb-badge" id="jobState">待機</span>
-              <div class="tb-jobpanel__progress"><div class="tb-progress"><div class="tb-progress__bar" id="jobBar" style="width:0%"></div></div></div>
-              <label class="tb-switch tb-small"><input type="checkbox" checked>自動捲動</label>
-              <button class="tb-btn tb-btn--ghost tb-btn--icon tb-btn--sm" title="歷史紀錄"><i data-tb-icon="history" data-anim="spin"></i></button>
-              <button class="tb-btn tb-btn--ghost tb-btn--icon tb-btn--sm" id="jobToggle" title="收合"><i data-tb-icon="chevron-down"></i></button>
-            </div>
-            <div class="tb-jobpanel__body"><pre class="tb-log" id="log"><span class="dry">按「預覽差異」或「一鍵同步」看看效果。</span></pre></div>
-          </div>
-        </div>
-      </section>
-
-      <!-- ===================== 對話框與提示 ===================== -->
-      <section class="demo-page tb-hidden" id="page-dialogs">
-        <div class="tb-page-head"><div><h1 class="tb-page-head__title">對話框與提示</h1><div class="tb-page-head__sub">所有工具同一套：一般確認、不可逆動作要輸入名稱、右下角提示。</div></div></div>
-        <div class="tb-grid">
-          <div class="tb-card tb-card--hover"><h2 class="tb-section-title"><i data-tb-icon="circle-help"></i>一般確認</h2><p class="tb-muted">預設焦點在「取消」，Esc 關閉。</p><button class="tb-btn" id="openConfirm">停止工具…</button></div>
-          <div class="tb-card tb-card--hover"><h2 class="tb-section-title"><i data-tb-icon="triangle-alert"></i>不可逆動作</h2><p class="tb-muted">必須輸入目標名稱才會啟用按鈕（對應 CLI 的 Read-TbConfirmName）。</p><button class="tb-btn tb-btn--danger" id="openDanger"><i data-tb-icon="trash-2" data-anim="wiggle"></i>刪除 SSH 金鑰…</button></div>
-          <div class="tb-card tb-card--hover"><h2 class="tb-section-title"><i data-tb-icon="info"></i>提示訊息</h2><p class="tb-muted">成功 4 秒消失；錯誤停留較久，可手動關閉。</p>
-            <div class="tb-row"><button class="tb-btn tb-btn--sm" data-toast="ok">成功</button><button class="tb-btn tb-btn--sm" data-toast="warn">警告</button><button class="tb-btn tb-btn--sm" data-toast="danger">錯誤</button></div></div>
-          <div class="tb-card"><h2 class="tb-section-title"><i data-tb-icon="layout-dashboard"></i>空白狀態</h2>
-            <div class="tb-empty"><i data-tb-icon="folder" class="tb-icon--xl"></i><div>還沒有設定檔</div><button class="tb-btn tb-btn--sm tb-btn--primary"><i data-tb-icon="plus" data-anim="pop"></i>建立第一個</button></div></div>
-        </div>
-      </section>
-
-      <!-- ===================== 圖標 ===================== -->
-      <section class="demo-page tb-hidden" id="page-icons">
-        <div class="tb-page-head"><div><h1 class="tb-page-head__title">圖標</h1><div class="tb-page-head__sub">統一使用 Lucide（ISC 授權），線寬 2、圓角端點。滑過看動畫；下方標示建議的動畫。</div></div></div>
-        <div class="demo-icons" id="iconGrid"></div>
-      </section>
-
-      <!-- ===================== 設定（含 Python 路徑） ===================== -->
-      <section class="demo-page tb-hidden" id="page-settings">
-        <div class="tb-page-head"><div><h1 class="tb-page-head__title">設定</h1><div class="tb-page-head__sub">放在 Hub；工具由 Hub 啟動時自動套用。</div></div></div>
+      <!-- ============ 對話框與通知 ============ -->
+      <section class="demo-sec" id="sec-dialog">
+        <h2 class="tb-section-title"><i data-tb-icon="info"></i>對話框與通知</h2>
         <div class="tb-grid tb-grid--2">
-          <div class="tb-card">
-            <h2 class="tb-section-title"><i data-tb-icon="sun"></i>外觀</h2>
-            <div class="tb-stack">
-              <div class="tb-field"><span class="tb-field__label">深淺色</span>
-                <div class="tb-seg" role="group">
-                  <button class="tb-seg__btn" data-mode="light"><i data-tb-icon="sun" data-anim="spin"></i>淺色</button>
-                  <button class="tb-seg__btn" data-mode="dark"><i data-tb-icon="moon" data-anim="wiggle"></i>深色</button>
-                  <button class="tb-seg__btn" data-mode="system"><i data-tb-icon="monitor" data-anim="pop"></i>跟隨系統</button>
-                </div></div>
-              <div class="tb-field"><span class="tb-field__label">強調色</span><div class="tb-swatches" id="swatches2"></div><span class="tb-field__hint">只換按鈕、選取、連結等強調色，底色維持中性。</span></div>
+          <div class="tb-card tb-stack">
+            <div class="tb-card__label">取代原生 confirm／alert／prompt</div>
+            <div class="tb-row">
+              <button class="tb-btn" id="dConfirm">tbConfirm</button>
+              <button class="tb-btn tb-btn--danger" id="dDanger">危險確認</button>
+              <button class="tb-btn" id="dAlert">tbAlert</button>
+              <button class="tb-btn" id="dPrompt">tbPrompt（含驗證）</button>
+              <button class="tb-btn" id="dCopy">唯讀＋複製</button>
+            </div>
+            <div class="tb-card__label">自訂對話框（4 種寬度、多層、未存變更攔截）</div>
+            <div class="tb-row">
+              <button class="tb-btn" data-open="dlgSm">sm 480</button>
+              <button class="tb-btn" data-open="dlgMd">md 640</button>
+              <button class="tb-btn" data-open="dlgLg">lg 860</button>
+              <button class="tb-btn" data-open="dlgXl">xl 滿版</button>
+            </div>
+            <pre class="demo-code">if (await tbConfirm({ title: '刪除設定檔？', message: '…', accept: '刪除', danger: true })) { … }
+const name = await tbPrompt({ title: '另存配方', label: '名稱', validate: v =&gt; v ? '' : '不能空白' });
+const v = await tbDialog('#myDialog', { beforeClose: (why) =&gt; … }).open();</pre>
+          </div>
+          <div class="tb-card tb-stack">
+            <div class="tb-card__label">tbToast（最多疊 4 則、滑過暫停）</div>
+            <div class="tb-row">
+              <button class="tb-btn" data-toast="ok">成功</button>
+              <button class="tb-btn" data-toast="info">資訊</button>
+              <button class="tb-btn" data-toast="warn">警告</button>
+              <button class="tb-btn" data-toast="danger">錯誤</button>
+              <button class="tb-btn" id="tLoad">下載中 → 完成</button>
+              <button class="tb-btn" id="tAct">帶動作按鈕</button>
+            </div>
+            <div class="tb-callout"><i data-tb-icon="info"></i><div>預設時間：成功 3 秒、資訊 3.5 秒、警告 5 秒、錯誤 6 秒、載入中不消失（回傳物件可 <code>update()</code>、<code>close()</code>）。</div></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============ log 與背景工作 ============ -->
+      <section class="demo-sec" id="sec-log">
+        <h2 class="tb-section-title"><i data-tb-icon="terminal"></i>log 與背景工作</h2>
+        <div class="tb-grid tb-grid--2">
+          <div class="tb-stack">
+            <div class="tb-row"><button class="tb-btn tb-btn--sm" id="logStart"><i data-tb-icon="play"></i>開始產生</button><button class="tb-btn tb-btn--sm" id="logStop"><i data-tb-icon="pause"></i>停止</button><button class="tb-btn tb-btn--sm tb-btn--ghost" id="logClear">清空</button></div>
+            <div id="logA"></div>
+            <pre class="demo-code">tbLogView('#log', { key: 'build', fetch: c =&gt; fetch('/api/log?from=' + (c||0)).then(r =&gt; r.json()) })
+// fetch 回傳 { lines: [...], cursor, done, status }；預設依 ERROR／WARN／INFO 上色，rules 可覆寫</pre>
+          </div>
+          <div class="tb-stack">
+            <div class="tb-row"><button class="tb-btn tb-btn--sm tb-btn--primary" id="jobAdd"><i data-tb-icon="plus"></i>加一個工作</button></div>
+            <div class="tb-jobs" id="jobs"></div>
+            <pre class="demo-code">const j = tbJob('#jobs', { title: 'Build MyPlatform', state: 'running', progress: 40, step: '第 2／5 步',
+  startedAt: Date.now(), onCancel: () =&gt; api.stop(id), log: c =&gt; api.log(id, c) });
+j.update({ progress: 80 });   tbJob.remember('build', id)  // 重新整理後用 recall 接回</pre>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============ 版面 ============ -->
+      <section class="demo-sec" id="sec-layout">
+        <h2 class="tb-section-title"><i data-tb-icon="layout-dashboard"></i>版面</h2>
+        <div class="tb-card tb-stack">
+          <div class="tb-row"><span class="tb-card__label">左右分割（可拖寬度、可收起、窄視窗改上下）</span><span class="tb-spacer"></span>
+            <button class="tb-btn tb-btn--sm tb-split__toggle" data-tb-split-toggle="splitA"><i data-tb-icon="panel-right"></i>右側面板</button></div>
+          <div class="tb-split demo-split" id="splitA">
+            <div class="tb-split__main"><div class="demo-video">影像畫面</div></div>
+            <div class="tb-resizer"></div>
+            <div class="tb-split__aside" id="splitAside"><div id="logB" class="is-fill demo-flex1"></div></div>
+          </div>
+        </div>
+        <div class="tb-card demo-mt">
+          <div class="tb-settings" id="settingsA">
+            <nav class="tb-settings__nav">
+              <a class="tb-subnav__item" href="#set-general"><i data-tb-icon="settings"></i>一般</a>
+              <a class="tb-subnav__item" href="#set-paths"><i data-tb-icon="folder"></i>路徑</a>
+              <a class="tb-subnav__item" href="#set-about"><i data-tb-icon="info"></i>關於</a>
+            </nav>
+            <div>
+              <section class="tb-settings__panel" id="set-general">
+                <div class="tb-setting"><div class="tb-setting__text"><div class="tb-setting__title">完成後通知</div><div class="tb-setting__desc">建置結束時跳出提示。</div></div><label class="tb-switch"><input type="checkbox" checked></label></div>
+                <div class="tb-setting"><div class="tb-setting__text"><div class="tb-setting__title">同時執行的工作數</div><div class="tb-setting__desc">超過會排隊。</div></div><select class="tb-select demo-wauto"><option>1</option><option selected>2</option><option>4</option></select></div>
+              </section>
+              <section class="tb-settings__panel" id="set-paths"><div class="tb-setting"><div class="tb-setting__text"><div class="tb-setting__title">工作目錄</div><div class="tb-setting__desc tb-mono">D:\Work</div></div><button class="tb-btn tb-btn--sm">變更</button></div></section>
+              <section class="tb-settings__panel" id="set-about"><dl class="tb-kv"><dt>版本</dt><dd>4.0.0</dd><dt>資料夾</dt><dd class="tb-mono">%LOCALAPPDATA%\DevToolbox\demo <button class="tb-kv__copy" data-tb-copy="%LOCALAPPDATA%\DevToolbox\demo" title="複製"><i data-tb-icon="copy" data-size="14"></i></button></dd></dl></section>
             </div>
           </div>
-          <div class="tb-card">
-            <h2 class="tb-section-title"><i data-tb-icon="terminal"></i>Python 直譯器</h2>
-            <div class="tb-stack">
-              <label class="tb-choice"><input type="radio" name="py" value="auto" checked>
-                <span><span class="tb-choice__title">自動偵測（建議）</span><br><span class="tb-choice__desc">依序找：DEVTOOLBOX_PYTHON → 工具的 .venv → py 啟動器 → PATH</span></span></label>
-              <div class="tb-list demo-py-auto">
-                <div class="tb-list__item"><span class="tb-dot"></span><div class="tb-list__main"><div class="tb-list__title">DEVTOOLBOX_PYTHON</div><div class="tb-list__sub">未設定</div></div></div>
-                <div class="tb-list__item"><span class="tb-dot tb-dot--warn"></span><div class="tb-list__main"><div class="tb-list__title">Key-Manager\.venv</div><div class="tb-list__sub">略過：指向不存在的 Python（別台電腦建立的）</div></div></div>
-                <div class="tb-list__item"><span class="tb-dot tb-dot--ok"></span><div class="tb-list__main"><div class="tb-list__title">py 啟動器 → Python 3.12.4</div><div class="tb-list__sub tb-mono">C:\Windows\py.exe</div></div><span class="tb-badge tb-badge--ok">使用中</span></div>
+        </div>
+      </section>
+
+      <!-- ============ 清單與拖放 ============ -->
+      <section class="demo-sec" id="sec-list">
+        <h2 class="tb-section-title"><i data-tb-icon="menu"></i>清單與拖放</h2>
+        <div class="tb-grid tb-grid--2">
+          <div class="tb-card tb-stack">
+            <div class="tb-card__label">可排序清單（拖把手、Alt＋上下鍵、↑↓ 按鈕；兩欄同一組可以互拖）</div>
+            <div class="demo-two">
+              <div class="tb-sortable" id="sortA">
+                <div class="tb-sort-item" data-id="a1"><span class="tb-sort-item__handle"><i data-tb-icon="grip-vertical"></i></span><span class="tb-sort-item__main">清除暫存</span><span class="tb-sort-item__btns"><button class="tb-btn tb-btn--sm tb-btn--ghost tb-btn--icon" data-tb-move="up" title="上移"><i data-tb-icon="chevron-up"></i></button><button class="tb-btn tb-btn--sm tb-btn--ghost tb-btn--icon" data-tb-move="down" title="下移"><i data-tb-icon="chevron-down"></i></button><button class="tb-btn tb-btn--sm tb-btn--ghost tb-btn--icon" data-tb-remove title="移除"><i data-tb-icon="x"></i></button></span></div>
+                <div class="tb-sort-item" data-id="a2"><span class="tb-sort-item__handle"><i data-tb-icon="grip-vertical"></i></span><span class="tb-sort-item__main">建置</span><span class="tb-sort-item__btns"><button class="tb-btn tb-btn--sm tb-btn--ghost tb-btn--icon" data-tb-move="up" title="上移"><i data-tb-icon="chevron-up"></i></button><button class="tb-btn tb-btn--sm tb-btn--ghost tb-btn--icon" data-tb-move="down" title="下移"><i data-tb-icon="chevron-down"></i></button><button class="tb-btn tb-btn--sm tb-btn--ghost tb-btn--icon" data-tb-remove title="移除"><i data-tb-icon="x"></i></button></span></div>
+                <div class="tb-sort-item" data-id="a3"><span class="tb-sort-item__handle"><i data-tb-icon="grip-vertical"></i></span><span class="tb-sort-item__main">打包</span><span class="tb-sort-item__btns"><button class="tb-btn tb-btn--sm tb-btn--ghost tb-btn--icon" data-tb-move="up" title="上移"><i data-tb-icon="chevron-up"></i></button><button class="tb-btn tb-btn--sm tb-btn--ghost tb-btn--icon" data-tb-move="down" title="下移"><i data-tb-icon="chevron-down"></i></button><button class="tb-btn tb-btn--sm tb-btn--ghost tb-btn--icon" data-tb-remove title="移除"><i data-tb-icon="x"></i></button></span></div>
               </div>
-              <label class="tb-choice"><input type="radio" name="py" value="manual">
-                <span><span class="tb-choice__title">指定路徑</span><br><span class="tb-choice__desc">優先於自動偵測；對所有 Python 工具生效</span></span></label>
-              <div class="tb-field demo-py-manual tb-hidden">
-                <span class="tb-input-row"><input class="tb-input tb-input--mono" id="pyPath" placeholder="例：C:\Python312\python.exe"><button class="tb-btn tb-btn--icon" title="瀏覽"><i data-tb-icon="folder-open" data-anim="bounce"></i></button><button class="tb-btn" id="pyCheck"><i data-tb-icon="search" data-anim="pop"></i>檢查</button></span>
-                <span class="tb-field__hint" id="pyResult">需要 Python 3.11 以上。</span>
+              <div class="tb-sortable" id="sortB">
+                <div class="tb-sort-item" data-id="b1"><span class="tb-sort-item__handle"><i data-tb-icon="grip-vertical"></i></span><span class="tb-sort-item__main">備用：上傳</span></div>
               </div>
-              <div class="tb-row tb-row--end"><button class="tb-btn tb-btn--primary"><i data-tb-icon="save" data-anim="bounce"></i>儲存</button></div>
             </div>
+            <div class="tb-small tb-muted" id="sortOut"></div>
+          </div>
+          <div class="tb-card tb-stack">
+            <div class="tb-card__label">拖放檔案區（檢查副檔名、最多 2 個、可點選）</div>
+            <div class="tb-drop" id="dropA"><i data-tb-icon="upload" data-size="24"></i><div class="tb-drop__title">把 xlsx 拖到這裡，或點一下選檔</div><div class="tb-drop__hint">第一份是新版、第二份是上版</div></div>
+            <div class="tb-small tb-muted" id="dropOut"></div>
+            <div class="tb-card__label">時間線</div>
+            <ol class="tb-timeline">
+              <li class="tb-timeline__group">今天</li>
+              <li class="tb-timeline__item tb-timeline__item--ok"><span class="tb-timeline__time">14:02</span><span class="tb-timeline__dot"></span><div><div class="tb-timeline__title">建置成功</div><div class="tb-timeline__sub">MyPlatform · 12 分 30 秒</div></div></li>
+              <li class="tb-timeline__item tb-timeline__item--danger"><span class="tb-timeline__time">13:40</span><span class="tb-timeline__dot"></span><div><div class="tb-timeline__title">開機失敗</div><div class="tb-timeline__sub">SUT-B · POST 停在 0xB2</div><details><summary>細節</summary><pre>DXE: Assert in PciBus.c(512)</pre></details></div></li>
+              <li class="tb-timeline__item tb-timeline__item--accent"><span class="tb-timeline__time">09:15</span><span class="tb-timeline__dot"></span><div><div class="tb-timeline__title">切換分支</div><div class="tb-timeline__sub">feature/usb-fix</div></div></li>
+            </ol>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============ 資料顯示（只有 CSS） ============ -->
+      <section class="demo-sec" id="sec-data">
+        <h2 class="tb-section-title"><i data-tb-icon="file-text"></i>資料顯示（只有 CSS）</h2>
+        <div class="tb-metrics">
+          <div class="tb-metric tb-metric--ok"><span class="tb-metric__label">通過</span><span class="tb-metric__value">108</span><span class="tb-metric__sub">比上次 +4</span></div>
+          <div class="tb-metric tb-metric--danger"><span class="tb-metric__label">失敗</span><span class="tb-metric__value">6</span><span class="tb-metric__sub">2 個是新的</span></div>
+          <div class="tb-metric tb-metric--warn"><span class="tb-metric__label">警告</span><span class="tb-metric__value">14</span></div>
+          <button class="tb-metric"><span class="tb-metric__label">執行中</span><span class="tb-metric__value">2</span><span class="tb-metric__sub">點一下看工作</span></button>
+        </div>
+        <div class="tb-grid tb-grid--2 demo-mt">
+          <div class="tb-card tb-stack">
+            <div class="tb-card__label">篩選工具列＋commit 列</div>
+            <div class="tb-filterbar">
+              <div class="tb-filterbar__search"><i data-tb-icon="search"></i><input class="tb-input" placeholder="搜尋 commit"></div>
+              <select class="tb-select"><option>全部作者</option></select>
+              <span class="tb-filterbar__count">共 3 筆</span>
+            </div>
+            <div class="tb-table-wrap"><table class="tb-table tb-commits"><tbody>
+              <tr class="is-picked"><td class="tb-commit__pick"><input type="checkbox" checked></td><td class="tb-commit__sha">a1b2c3d</td><td class="tb-commit__subject">Fix USB enumeration on cold boot</td><td class="tb-commit__date">12-11</td></tr>
+              <tr><td class="tb-commit__pick"><input type="checkbox"></td><td class="tb-commit__sha">9f8e7d6</td><td class="tb-commit__subject">Update setup string for fan curve</td><td class="tb-commit__date">12-10</td></tr>
+              <tr><td class="tb-commit__pick"><input type="checkbox"></td><td class="tb-commit__sha">5c4b3a2</td><td class="tb-commit__subject">Bump version to 1.2.3</td><td class="tb-commit__date">12-09</td></tr>
+            </tbody></table></div>
+            <div class="tb-card__label">步驟精靈</div>
+            <ol class="tb-steps">
+              <li class="tb-step is-done"><div><div class="tb-step__title">選來源</div><div class="tb-step__desc">已選 2 個資料夾</div></div></li>
+              <li class="tb-step is-current"><div><div class="tb-step__title">確認檔案</div><div class="tb-step__desc">檢查清單</div></div></li>
+              <li class="tb-step"><div><div class="tb-step__title">打包</div></div></li>
+            </ol>
+          </div>
+          <div class="tb-card tb-stack">
+            <div class="tb-card__label">檔案清單（取代樹狀檢視）</div>
+            <ul class="tb-filelist">
+              <li class="tb-file tb-file--dir"><span class="tb-file__icon"><i data-tb-icon="folder"></i></span><span class="tb-file__path">BIOS\</span><span class="tb-file__src">來源 A</span><span class="tb-file__size">—</span></li>
+              <li class="tb-file tb-file--add"><span class="tb-file__icon"><i data-tb-icon="file"></i></span><span class="tb-file__path">BIOS\MyPlatform_1.2.3.bin</span><span class="tb-file__src">建置輸出</span><span class="tb-file__size">32 MB</span></li>
+              <li class="tb-file"><span class="tb-file__icon"><i data-tb-icon="file"></i></span><span class="tb-file__path">Tools\flash.efi</span><span class="tb-file__src">來源 B</span><span class="tb-file__size">412 KB</span></li>
+            </ul>
+            <div class="tb-card__label">差異檢視</div>
+            <div class="tb-diff"><span class="d-file">PciBus.c</span><span class="d-hunk">@@ -510,4 +510,5 @@</span><span class="d-ctx">   Status = EnumerateBus (Bridge);</span><span class="d-del">-  ASSERT_EFI_ERROR (Status);</span><span class="d-add">+  if (EFI_ERROR (Status)) {</span><span class="d-add">+    return Status;</span><span class="d-more">還有 12 行</span></div>
+            <div class="tb-card__label">載入中與狀態</div>
+            <div><span class="tb-skeleton tb-skeleton--lg tb-skeleton--w60"></span><span class="tb-skeleton"></span><span class="tb-skeleton tb-skeleton--w40"></span></div>
+            <div class="tb-row"><span class="tb-spinner"></span><span class="tb-badge tb-badge--running is-live">執行中</span><span class="tb-badge tb-badge--success">成功</span><span class="tb-badge tb-badge--failed">失敗</span><span class="tb-badge tb-badge--unknown">未判定</span></div>
           </div>
         </div>
       </section>
@@ -267,17 +299,34 @@
   </main>
 </div>
 
-<div class="tb-toast-area" id="toasts" aria-live="polite"></div>
-<div class="tb-dialog-backdrop tb-hidden" id="dlg">
-  <div class="tb-dialog" role="dialog" aria-modal="true" aria-labelledby="dlgTitle">
-    <span class="tb-dialog__icon" id="dlgIcon"></span>
-    <h3 class="tb-dialog__title" id="dlgTitle"></h3>
-    <div class="tb-dialog__body" id="dlgBody"></div>
-    <label class="tb-field tb-hidden" id="dlgNameField"><span class="tb-field__label" id="dlgNameLabel"></span><input class="tb-input tb-input--mono" id="dlgName" autocomplete="off"></label>
-    <div class="tb-dialog__actions"><button class="tb-btn" id="dlgCancel">取消</button><button class="tb-btn tb-btn--primary" id="dlgOk">確定</button></div>
+<!-- 自訂對話框範例 -->
+<dialog class="tb-dialog tb-dialog--sm" id="dlgSm">
+  <header class="tb-dialog__head"><h2 class="tb-dialog__title">小對話框</h2></header>
+  <div class="tb-dialog__content"><p class="tb-dialog__msg">480px，按 Esc、點遮罩或右上角 ✕ 都能關。</p></div>
+  <footer class="tb-dialog__foot"><button class="tb-btn" data-tb-close>關閉</button></footer>
+</dialog>
+<dialog class="tb-dialog tb-dialog--md" id="dlgMd">
+  <header class="tb-dialog__head"><h2 class="tb-dialog__title">另存配方</h2></header>
+  <div class="tb-dialog__content tb-stack">
+    <div class="tb-field"><label class="tb-field__label" for="rn">配方名稱</label><input id="rn" class="tb-input" placeholder="例如：夜間建置"></div>
+    <div class="tb-callout"><i data-tb-icon="info"></i><div>有輸入內容時關閉會先問你要不要捨棄（beforeClose）。也可以再開一層對話框，Esc 只關最上層。</div></div>
   </div>
-</div>
+  <footer class="tb-dialog__foot"><button class="tb-btn tb-btn--ghost" data-open="dlgSm">再開一層</button><span class="tb-spacer"></span><button class="tb-btn" data-tb-close>取消</button><button class="tb-btn tb-btn--primary" data-tb-accept>儲存</button></footer>
+</dialog>
+<dialog class="tb-dialog tb-dialog--lg" id="dlgLg">
+  <header class="tb-dialog__head"><h2 class="tb-dialog__title">挑選 commit</h2></header>
+  <div class="tb-dialog__content"><p class="tb-dialog__msg">860px，內容區可以捲動，標題和按鈕列固定。</p><div class="demo-tall"></div></div>
+  <footer class="tb-dialog__foot"><button class="tb-btn" data-tb-close>取消</button><button class="tb-btn tb-btn--primary" data-tb-accept>加入佇列</button></footer>
+</dialog>
+<dialog class="tb-dialog tb-dialog--xl" id="dlgXl">
+  <header class="tb-dialog__head"><h2 class="tb-dialog__title">說明</h2></header>
+  <div class="tb-dialog__content"><p class="tb-dialog__msg">min(1400px, 視窗寬)，適合長說明或大表格。窄視窗一律滿版。</p></div>
+  <footer class="tb-dialog__foot"><button class="tb-btn tb-btn--primary" data-tb-close>知道了</button></footer>
+</dialog>
+
 <script src="../tb-icons.js"></script>
+<script src="../tb-dirpicker.js"></script>
+<script src="../tb-kit.js"></script>
 <script src="demo.js"></script>
 </body>
 </html>

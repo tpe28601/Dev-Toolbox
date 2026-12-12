@@ -1,133 +1,135 @@
+/* ui-kit 4.0 示範頁的互動（不屬於 ui-kit） */
 (function () {
   'use strict';
-  var $ = function (s, r) { return (r || document).querySelector(s); };
-  var $$ = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
-  var I = function (n, o) { return TbIcons.svg(n, o); };
+  var STYLE_NAMES = { lite: 'A1 液態玻璃・輕量', liquid: 'A2 液態玻璃', flat: 'B 簡潔扁平', pro: 'C 深色專業', soft: 'D 柔光', aurora: 'E 極光',
+    brutal: 'F 粗框', term: 'G 終端機', paper: 'H 紙本', neon: 'I 霓虹', tonal: 'J 色塊', classic: '3.x 原樣' };
+  var $ = function (s) { return document.querySelector(s); };
 
-  // ---- 頁面切換 ----
-  function show(id) {
-    if (!$('#page-' + id)) id = 'overview';
-    $$('.demo-page').forEach(function (p) { p.classList.toggle('tb-hidden', p.id !== 'page-' + id); });
-    $$('#nav .tb-nav__item').forEach(function (a) {
-      if (a.getAttribute('href') === '#' + id) { a.setAttribute('aria-current', 'page'); $('#crumb').textContent = a.textContent.trim(); }
-      else a.removeAttribute('aria-current');
-    });
-  }
-  window.addEventListener('hashchange', function () { show(location.hash.slice(1)); });
-  show(location.hash.slice(1));
-
-  // ---- 深淺色與強調色 ----
-  var ACC = { blue: '#2563eb', green: '#15803d', violet: '#7c3aed', orange: '#c2410c', rose: '#e11d48' };
-  var NAMES = { blue: '藍', green: '綠', violet: '紫', orange: '橘', rose: '玫瑰' };
-  ['#swatches', '#swatches2'].forEach(function (sel) {
-    var host = $(sel);
-    Object.keys(ACC).forEach(function (k) {
-      var b = document.createElement('button');
-      b.className = 'tb-swatch'; b.dataset.accent = k; b.title = NAMES[k]; b.style.background = ACC[k];
-      b.addEventListener('click', function () { TbTheme.setAccent(k); });
-      host.appendChild(b);
-    });
-  });
-  $$('[data-mode]').forEach(function (b) { b.addEventListener('click', function () { TbTheme.set(b.dataset.mode); }); });
-  function sync() {
+  /* ---- 風格、深淺色、強調色 ---- */
+  var chipsBox = $('#styleChips');
+  chipsBox.innerHTML = TbTheme.styles.map(function (s) { return '<button class="tb-chip" data-value="' + s + '">' + STYLE_NAMES[s] + '</button>'; }).join('');
+  var styleChips = tbChips(chipsBox, { mode: 'single', onChange: function (v) { TbTheme.setStyle(v[0]); } });
+  var sw = $('#swatches');
+  sw.innerHTML = TbTheme.accents.map(function (a) { return '<button class="tb-swatch" data-accent="' + a + '" title="' + a + '"></button>'; }).join('');
+  sw.addEventListener('click', function (e) { var b = e.target.closest('.tb-swatch'); if (b) TbTheme.setAccent(b.dataset.accent); });
+  $('#modeSeg').addEventListener('click', function (e) { var b = e.target.closest('[data-mode]'); if (b) TbTheme.set(b.dataset.mode); });
+  $('#modeBtn').addEventListener('click', function () { TbTheme.set(TbTheme.get().resolved === 'dark' ? 'light' : 'dark'); });
+  function syncTheme() {
     var t = TbTheme.get();
-    $$('[data-mode]').forEach(function (b) { b.setAttribute('aria-pressed', String(b.dataset.mode === t.mode)); });
-    $$('.tb-swatch').forEach(function (b) { b.setAttribute('aria-pressed', String(b.dataset.accent === t.accent)); });
+    styleChips.set([t.style]);
+    document.querySelectorAll('#modeSeg [data-mode]').forEach(function (b) { b.setAttribute('aria-pressed', b.dataset.mode === t.mode ? 'true' : 'false'); });
+    sw.querySelectorAll('.tb-swatch').forEach(function (b) { b.setAttribute('aria-pressed', b.dataset.accent === t.accent ? 'true' : 'false'); });
   }
-  document.addEventListener('tb-theme-change', sync); sync();
+  document.addEventListener('tb-theme-change', syncTheme);
+  syncTheme();
 
-  // ---- 分頁示範 ----
-  $$('.tb-tabs').forEach(function (bar) {
-    bar.addEventListener('click', function (e) {
-      var t = e.target.closest('.tb-tab'); if (!t) return;
-      $$('.tb-tab', bar).forEach(function (x) { x.setAttribute('aria-selected', String(x === t)); });
-    });
+  /* ---- 側欄跟著捲動 ---- */
+  var content = $('#content'), navs = document.querySelectorAll('#nav .tb-nav__item');
+  content.addEventListener('scroll', function () {
+    var cur = null;
+    document.querySelectorAll('.demo-sec').forEach(function (s) { if (s.offsetTop - content.scrollTop < 120) cur = s.id; });
+    navs.forEach(function (a) { if (a.getAttribute('href') === '#' + cur) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
   });
 
-  // ---- 提示 ----
-  function toast(kind, text, ms) {
-    var icon = { ok: 'circle-check', warn: 'triangle-alert', danger: 'circle-x' }[kind] || 'info';
-    var el = document.createElement('div');
-    el.className = 'tb-toast tb-toast--' + kind;
-    el.innerHTML = I(icon) + '<div style="flex:1"></div><button class="tb-btn tb-btn--ghost tb-btn--icon tb-btn--sm" title="關閉">' + I('x', { cls: 'tb-icon--sm' }) + '</button>';
-    el.children[1].textContent = text;
-    el.querySelector('button').onclick = function () { el.remove(); };
-    $('#toasts').appendChild(el);
-    setTimeout(function () { el.remove(); }, ms || (kind === 'danger' ? 8000 : 4000));
-  }
-  var TXT = { ok: '已同步 42 個 ref', warn: '同步完成，但略過 3 個 ref', danger: '啟動失敗：找不到 Python' };
-  $$('[data-toast]').forEach(function (b) { b.onclick = function () { toast(b.dataset.toast, TXT[b.dataset.toast]); }; });
+  /* ---- 基本元件 ---- */
+  tbTabs('#tabsA', { key: 'demo-a' });
+  tbTabs('#tabsB', { key: 'demo-b' });
+  tbContext('#ctx', { key: 'demo-sut', onChange: function (v) { tbToast('目前 SUT 改成 ' + v, { kind: 'info' }); } });
+  tbMenu('#menuBtn', [
+    { group: '動作' },
+    { label: '重新命名', icon: 'signature', kbd: 'F2' },
+    { label: '複製一份', icon: 'copy' },
+    { label: '依名稱排序', checked: true },
+    '-',
+    { label: '刪除', icon: 'trash-2', danger: true }
+  ], { onSelect: function (it) { tbToast('選了「' + it.label + '」'); } });
+  tbChips('#chipsMulti', { mode: 'multi', onChange: function (v) { tbToast('篩選：' + (v.join('、') || '全部'), { ttl: 1500 }); } }).set([]);
+  tbChips('#chipsSingle', { mode: 'single' });
+  tbChips('#chipsStatic', { mode: 'static', onRemove: function (v) { tbToast('移除 ' + v); } });
+  TbDirPicker.attachRecent('#f2', 'demo-out');
+  if (!TbDirPicker.recent('demo-out').length) { TbDirPicker.remember('demo-out', 'D:\\Work\\Output\\Nightly'); TbDirPicker.remember('demo-out', 'D:\\Work\\Output'); }
+  $('#browse').addEventListener('click', function () {
+    var fake = { '': { current: '', parent: null, items: [{ name: 'C:\\', path: 'C:\\' }, { name: 'D:\\', path: 'D:\\' }] },
+      'D:\\': { current: 'D:\\', parent: '', items: [{ name: 'Work', path: 'D:\\Work' }, { name: 'Repos', path: 'D:\\Repos', hasGit: true }] },
+      'D:\\Work': { current: 'D:\\Work', parent: 'D:\\', items: [{ name: 'Output', path: 'D:\\Work\\Output' }] } };
+    TbDirPicker.open({ title: '選擇輸出資料夾', recentKey: 'demo-out', fetchDir: function (p) { return fake[p] || { current: p, parent: 'D:\\', items: [] }; } })
+      .then(function (p) { if (p) { $('#f2').value = p; } });
+  });
 
-  // ---- 對話框 ----
-  var dlg = $('#dlg'), last = null;
-  function confirmDialog(o) {
-    return new Promise(function (resolve) {
-      last = document.activeElement;
-      dlg.querySelector('.tb-dialog').classList.toggle('tb-dialog--danger', !!o.danger);
-      $('#dlgIcon').innerHTML = I(o.danger ? 'triangle-alert' : 'circle-help', { size: 20 });
-      $('#dlgTitle').textContent = o.title; $('#dlgBody').textContent = o.body;
-      var ok = $('#dlgOk'), name = $('#dlgName');
-      ok.className = 'tb-btn ' + (o.danger ? 'tb-btn--danger' : 'tb-btn--primary'); ok.textContent = o.ok || '確定';
-      $('#dlgNameField').classList.toggle('tb-hidden', !o.expect);
-      if (o.expect) { $('#dlgNameLabel').textContent = '請輸入「' + o.expect + '」確認'; name.value = ''; ok.disabled = true; name.oninput = function () { ok.disabled = name.value !== o.expect; }; }
-      else ok.disabled = false;
-      dlg.classList.remove('tb-hidden');
-      (o.expect ? name : $('#dlgCancel')).focus();
-      function done(v) { dlg.classList.add('tb-hidden'); document.removeEventListener('keydown', key); if (last) last.focus(); resolve(v); }
-      function key(e) { if (e.key === 'Escape') done(false); }
-      document.addEventListener('keydown', key);
-      ok.onclick = function () { done(true); }; $('#dlgCancel').onclick = function () { done(false); };
-      dlg.onclick = function (e) { if (e.target === dlg) done(false); };
-    });
-  }
-  $('#openConfirm').onclick = function () { confirmDialog({ title: '停止工具', body: '確定要停止「Git Ref Manager」？進行中的工作會被中斷。', ok: '停止' }).then(function (v) { if (v) toast('ok', '已停止'); }); };
-  $('#openDanger').onclick = function () { confirmDialog({ title: '刪除 SSH 金鑰', body: '會刪除 id_ed25519 與 id_ed25519.pub，無法復原。', ok: '刪除', danger: true, expect: 'id_ed25519' }).then(function (v) { if (v) toast('ok', '已刪除 id_ed25519'); }); };
-
-  // ---- 工作面板 ----
-  var log = $('#log'), bar = $('#jobBar'), st = $('#jobState');
-  function line(cls, text) { var s = document.createElement('span'); s.className = cls || ''; s.textContent = text + '\n'; log.appendChild(s); log.scrollTop = log.scrollHeight; }
-  function runJob(dry) {
-    log.textContent = ''; st.className = 'tb-badge tb-badge--accent'; st.textContent = dry ? '預覽中' : '執行中';
-    var steps = [['', '[A] D:\\MyProject · main'], ['', '[B] D:\\MyProject_2'], [dry ? 'dry' : 'ok', (dry ? '[dry-run] ' : '') + '更新 origin/main a1b2c3d → 9f8e7d6'], [dry ? 'dry' : 'ok', (dry ? '[dry-run] ' : '') + '新增 origin/feature/x'], ['warn', '[!] 略過 origin/a/b：D/F 衝突'], ['ok', dry ? '預覽完成：會更新 2 個，略過 1 個' : '完成：更新 2 個，略過 1 個（exit 2）']];
-    var i = 0;
-    (function tick() {
-      if (i >= steps.length) { st.className = 'tb-badge ' + (dry ? 'tb-badge--dry' : 'tb-badge--warn'); st.textContent = dry ? '預覽完成' : '成功但有略過'; if (!dry) toast('warn', '同步完成，但略過 1 個 ref'); return; }
-      line(steps[i][0], steps[i][1]); i++; bar.style.width = Math.round(i / steps.length * 100) + '%'; setTimeout(tick, 350);
-    })();
-  }
-  $('#previewBtn').onclick = function () { runJob(true); };
-  $('#runBtn').onclick = function () { runJob(false); };
-  $('#jobToggle').onclick = function () {
-    var c = $('#job').classList.toggle('is-collapsed');
-    this.innerHTML = I(c ? 'chevron-up' : 'chevron-down');
+  /* ---- 對話框 ---- */
+  $('#dConfirm').onclick = function () { tbConfirm({ title: '套用設定？', message: '會覆蓋目前的 opencode.json。' }).then(function (ok) { tbToast(ok ? '已套用' : '已取消', { kind: ok ? 'ok' : 'info' }); }); };
+  $('#dDanger').onclick = function () { tbConfirm({ title: '刪除這個設定檔？', message: '刪除後無法復原。', accept: '刪除', danger: true }).then(function (ok) { if (ok) tbToast('已刪除', { kind: 'ok', action: { label: '復原', onClick: function () { tbToast('已復原', { kind: 'ok' }); } } }); }); };
+  $('#dAlert').onclick = function () { tbAlert({ title: '找不到 Python', message: '請到「設定」指定 Python 路徑。' }); };
+  $('#dPrompt').onclick = function () {
+    tbPrompt({ title: '另存配方', label: '配方名稱', placeholder: '例如：夜間建置', validate: function (v) { return !v.trim() ? '名稱不能空白' : /[\\/:*?"<>|]/.test(v) ? '不能有 \\ / : * ? " < > |' : ''; } })
+      .then(function (v) { if (v != null) tbToast('已存成「' + v + '」', { kind: 'ok' }); });
   };
-
-  // ---- Python 設定 ----
-  $$('input[name="py"]').forEach(function (r) {
-    r.onchange = function () {
-      var manual = $('input[name="py"]:checked').value === 'manual';
-      $('.demo-py-manual').classList.toggle('tb-hidden', !manual);
-      $('.demo-py-auto').classList.toggle('tb-hidden', manual);
-    };
+  $('#dCopy').onclick = function () { tbPrompt({ title: '公開金鑰', label: 'id_ed25519.pub', value: 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExampleKeyOnly demo@toolbox', readOnly: true, mono: true }); };
+  var md = $('#dlgMd');
+  tbDialog(md, { beforeClose: function (why) { return why === 'accept' || !$('#rn').value || (askDiscard(), false); } });
+  function askDiscard() {
+    tbConfirm({ title: '捨棄輸入的內容？', accept: '捨棄', danger: true }).then(function (ok) { if (ok) { $('#rn').value = ''; tbDialog(md).close('cancel'); } });
+  }
+  document.addEventListener('click', function (e) {
+    var b = e.target.closest('[data-open]'); if (!b) return;
+    tbDialog('#' + b.dataset.open).open().then(function (v) { if (v === 'ok') tbToast('按了主要按鈕', { kind: 'ok' }); });
   });
-  $('#pyCheck').onclick = function () {
-    var v = $('#pyPath').value.trim(), out = $('#pyResult'), btn = this;
-    btn.classList.add('is-busy');
-    setTimeout(function () {
-      btn.classList.remove('is-busy');
-      if (/python(w)?\.exe$/i.test(v)) { out.className = 'tb-field__hint'; out.innerHTML = I('circle-check', { cls: 'tb-icon--sm demo-ok' }) + ' Python 3.12.4，可以使用'; }
-      else { out.className = 'tb-field__error'; out.textContent = '找不到 python.exe，或版本低於 3.11'; }
-    }, 600);
+
+  /* ---- 通知 ---- */
+  var MSG = { ok: '設定已儲存', info: '有新版本 1.3.0 可以更新', warn: 'Python 版本偏舊（3.9）', danger: '建置失敗：找不到 EDK2 路徑' };
+  document.querySelectorAll('[data-toast]').forEach(function (b) { b.onclick = function () { tbToast(MSG[b.dataset.toast], { kind: b.dataset.toast }); }; });
+  $('#tLoad').onclick = function () {
+    var t = tbToast('下載 HLK 套件中… 0%', { kind: 'load' }), p = 0;
+    var iv = setInterval(function () { p += 20; if (p >= 100) { clearInterval(iv); t.update('下載完成', { kind: 'ok', ttl: 3000 }); } else t.update('下載 HLK 套件中… ' + p + '%'); }, 500);
   };
+  $('#tAct').onclick = function () { tbToast('已打包 MyPlatform_1.2.3.zip', { kind: 'ok', ttl: 6000, action: { label: '開啟資料夾', onClick: function () { tbToast('（示範）開啟資料夾'); } } }); };
 
-  // ---- 圖標清單 ----
-  var SUGGEST = { 'refresh-cw': 'spin', 'settings': 'spin', 'loader': 'spin', 'sun': 'spin', 'history': 'spin', 'folder': 'bounce', 'folder-open': 'bounce', 'download': 'bounce', 'save': 'bounce', 'circle-help': 'bounce', 'info': 'bounce', 'trash-2': 'wiggle', 'key': 'wiggle', 'moon': 'wiggle', 'triangle-alert': 'wiggle', 'play': 'nudge', 'chevron-right': 'nudge', 'external-link': 'nudge', 'git-branch': 'draw', 'check': 'draw', 'circle-check': 'draw', 'terminal': 'draw' };
-  var grid = $('#iconGrid');
-  TbIcons.names.forEach(function (n) {
-    var a = SUGGEST[n] || 'pop';
-    var c = document.createElement('div');
-    c.className = 'tb-card tb-card--hover demo-icon';
-    c.innerHTML = I(n, { anim: a }) + '<div class="demo-icon__name">' + n + '</div><div class="demo-icon__anim">' + a + '</div>';
-    grid.appendChild(c);
-  });
+  /* ---- log ---- */
+  var n = 0, SAMPLE = ['INFO  Build start: MyPlatform', 'Processing meta-data .....', 'WARN  Unused variable in Fan.c(88)', 'Building ... PciBus.inf [X64]',
+    'ERROR Assert in PciBus.c(512)', 'INFO  Generating FV', 'Done.'];
+  function fake(cursor) {
+    var c = cursor || 0, lines = [];
+    for (var i = 0; i < 3; i++) { lines.push('[' + new Date().toLocaleTimeString() + '] ' + SAMPLE[(c + i) % SAMPLE.length]); }
+    return Promise.resolve({ lines: lines, cursor: c + 3, status: '游標 ' + (c + 3) });
+  }
+  var logA = tbLogView('#logA', { key: 'demo', fetch: fake, interval: 600, autoStart: false, downloadUrl: '#' });
+  logA.append(['INFO  按「開始產生」看即時輸出', 'WARN  往上捲會自動暫停跟隨', 'ERROR 搜尋框可以用正規表示式']);
+  $('#logStart').onclick = logA.start; $('#logStop').onclick = logA.stop; $('#logClear').onclick = logA.clear;
+  var logB = tbLogView('#logB', { lineNumbers: false, emptyText: 'UART 輸出' });
+  logB.append(['UEFI firmware (version 1.2.3)', 'POST code 0xB2', 'WARN  PCIe link retrain', 'Boot0001: Windows Boot Manager']);
+
+  /* ---- 背景工作 ---- */
+  var jobs = 0;
+  function addJob() {
+    jobs += 1;
+    var p = 0, id = 'job-' + jobs;
+    var j = tbJob('#jobs', { id: id, title: 'Build MyPlatform #' + jobs, state: 'queued', step: '等待前一個工作',
+      onCancel: function () { clearInterval(iv); j.update({ state: 'stopped', step: '使用者停止' }); },
+      log: function (c) { return fake(c); } });
+    var iv = setInterval(function () {
+      if (j.get().state === 'queued') { j.update({ state: 'running', startedAt: Date.now(), progress: 0, step: '第 1／5 步' }); return; }
+      p += 8;
+      if (p >= 100) { clearInterval(iv); j.update({ state: jobs % 2 ? 'success' : 'failed', progress: 100, step: jobs % 2 ? '完成' : 'PciBus.c 編譯失敗' }); return; }
+      j.update({ progress: p, step: '第 ' + Math.min(5, 1 + Math.floor(p / 20)) + '／5 步' });
+    }, 700);
+  }
+  $('#jobAdd').onclick = addJob;
+  addJob();
+  tbJob('#jobs', { title: 'Flash SUT-B', state: 'unknown', step: '連線中斷，結果不明' });
+
+  /* ---- 版面 ---- */
+  tbSplit('#splitA', { key: 'demo' });
+  tbSubnav('#settingsA', { key: 'demo-set' });
+
+  /* ---- 清單與拖放 ---- */
+  function showOrder() { $('#sortOut').textContent = '左：' + tbSortable_order('#sortA') + '　右：' + tbSortable_order('#sortB'); }
+  function tbSortable_order(sel) { return Array.prototype.map.call(document.querySelectorAll(sel + ' > .tb-sort-item'), function (x) { return x.querySelector('.tb-sort-item__main').textContent; }).join(' → ') || '（空）'; }
+  tbSortable('#sortA', { group: 'steps', onChange: showOrder });
+  tbSortable('#sortB', { group: 'steps', onChange: showOrder });
+  showOrder();
+  var drop = tbDrop('#dropA', { accept: ['.xlsx'], max: 2, multiple: true, onFiles: function (fs) {
+    $('#dropOut').textContent = fs.map(function (f, i) { return (i ? '上版：' : '新版：') + f.name; }).join('　');
+    drop.setBusy(true); var p = 0;
+    var iv = setInterval(function () { p += 25; drop.setProgress(p); if (p >= 100) { clearInterval(iv); drop.setBusy(false); drop.setProgress(null); tbToast('比對完成', { kind: 'ok' }); } }, 300);
+  } });
 })();

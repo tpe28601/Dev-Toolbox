@@ -6,23 +6,28 @@ Dev-Toolbox Hub：本機工具主控台（只綁 127.0.0.1）。
 - `Hub-Web.ps1`：Web 主控台（HttpListener，port 8700 起自動找）。純 PowerShell，規格見
   `spec/TOOL-SPEC.md`。啟動時若偵測到既有 Hub 實例，會直接開瀏覽器連舊實例並結束
   （除錯要硬開第二實例加 `-Force`）。
-- `ui/`：前端（ui-kit 3.1）。
+- `ui/`：前端（ui-kit 4.0，預設風格「液態玻璃・輕量」）。
 
 ## 頁面
 
-- **總覽**（預設首頁，`?page=dash`）：工具卡片牆；每張卡可直接啟動／停止／新視窗開啟，
-  頂部摘要列有執行中工具數與 Hub 運行時間。
-- **工具頁**（`?tool=<id>`）：執行中以 iframe 嵌入工具畫面（keep-alive，切頁不重建），
-  並經 postMessage 同步深淺色／強調色；停止中顯示工具資訊卡。
-- **設定**（`?page=settings`）：深淺色、強調色、主題風格（8 色系：純色／光暈／網格／點陣／
-  暮色／森林／黑白／霓虹，改整個 Hub 色調與紋理，可用 `?bg=` 預覽）與風格強度
-  （明顯／內斂，`?strength=`）、Python 直譯器來源。風格只影響 Hub，嵌入工具不受影響。
+- **總覽**（預設首頁，`?page=dash`）：上方 4 個指標（執行中的工具、可以更新、今天的工作、今天失敗）；
+  工具卡的開啟／啟動、停止、更新按鈕常駐；下方「最近的工作」是依日期分組的時間線。
+- **工具頁**（`?tool=<id>`）：工具列顯示「工具 › 名稱」、狀態、版本與 port；執行中以 iframe 嵌入工具畫面
+  （keep-alive，切頁不重建），並經 postMessage 同步深淺色、強調色與風格；停止中顯示工具資訊卡。
+- **設定**（`?page=settings&tab=look|python|update|advanced|about`）：左側選單分成外觀、Python 直譯器、
+  更新、進階、關於。外觀有 12 種風格預覽卡（ui-kit 4.0 的 `data-style`；選「經典」才會出現 0.5.x 的
+  17 種配色，`?bg=` 可預覽）。風格會同步到嵌入的工具；還沒升到 ui-kit 4.0 的工具改用最接近的舊配色。
+- **元件範例**（`?page=kit`）：嵌入 `ui-kit/demo/demo.html`（`/kit-demo/`，跟著 Hub 的風格），
+  另一個分頁列出 Hub 與各工具 `ui/ui-kit.css` 的版本。
+- **指令面板**：任何頁面按 Ctrl+K（或側欄的「搜尋…」）搜尋工具、跳到頁面、切換風格與深淺色、啟動／停止工具。
+  焦點在嵌入的工具畫面裡時，按鍵會被工具收走，先點一下 Hub 的側欄或工具列。
+- 風格選「深色專業」時，底部有狀態列（Hub 位址、執行中的工具、進行中的更新）。
 
 - **管理工具**（`?page=manage`）：安裝官方工具、匯入本機工具資料夾、新增網站連結，以及設定項目是否顯示在總覽和側邊欄。匯入官方工具後，Hub 和工具自己的啟動檔共用其更新版本。
 
 ## API（皆只對本機 origin 開放）
 
-- `GET /api/health`、`GET /api/info`、`GET /api/tools`、`GET /api/settings`、`GET /api/python`
+- `GET /api/health`（含 `uiKit` 版本、`features`）、`GET /api/info`、`GET /api/tools`（每個工具含 `uiKit`）、`GET /api/settings`、`GET /api/python`
 - `POST /api/tools/start`、`POST /api/tools/stop`（需 `X-Toolbox-Request: 1` + JSON）
 - `POST /api/tools/update/check`（`id`）、`POST /api/tools/update/apply`（`id`、`version`、`restart`）
 - `POST /api/tools/library`（安裝清單的匯入、連結及顯示設定）、`POST /api/tools/folder`（選取本機資料夾）

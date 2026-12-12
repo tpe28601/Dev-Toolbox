@@ -1,4 +1,4 @@
-// Dev-Toolbox Hub 前端（ui-kit 3.0）。只與 Hub 後端（同 origin）通訊；工具畫面由 iframe 承載。
+// Dev-Toolbox Hub 前端（ui-kit 4.0）。只與 Hub 後端（同 origin）通訊；工具畫面由 iframe 承載。
 'use strict';
 
 const $ = (id) => document.getElementById(id);
@@ -27,12 +27,14 @@ const TOOL_ICONS = {
   'token-meter': 'gauge'
 };
 const ACCENT_NAMES = { blue: '藍', green: '綠', violet: '紫', orange: '橘', rose: '玫瑰' };
+const BG_NAMES = { graphite: '石墨', warm: '暖灰', nord: '冷灰藍', contrast: '高對比', black: '純黑', plain: '經典',
+  liquid: '液態玻璃', glass: '霧面玻璃', frost: '磨砂', metal: '金屬', pearl: '珠光', glow: '光暈', grid: '網格', dots: '點陣', dusk: '暮色', forest: '森林', mono: '黑白', cyber: '霓虹' };
 
 const params = new URLSearchParams(location.search);
 const state = {
   tools: [],
   // 預設首頁是總覽；?tool= 直達工具頁、?page=settings 直達設定頁（舊書籤 URL 仍有效）
-  page: ['settings', 'manage'].includes(params.get('page')) ? params.get('page')
+  page: ['settings', 'manage', 'kit'].includes(params.get('page')) ? params.get('page')
     : (params.get('tool') && params.get('page') !== 'dash') ? 'tool' : 'dash',
   selected: params.get('tool') || load('hub.selected') || null,
   busy: {},          // id -> 'start' | 'stop'
@@ -47,6 +49,8 @@ const state = {
   hubAt: 0,          // 取得 state.hub 的時間（performance.now），讓 uptime 在兩次輪詢之間逐秒前進
   loaded: false,     // 第一次 /api/tools 成功前為 false：總覽顯示「讀取中…」而不是 0 / 0
   uptimeTimer: null,
+  setTab: params.get('tab') || load('hub.setTab') || 'look',   // 設定頁左側選單目前的分類
+  kitTab: 'demo',
 };
 
 function load(k) { try { return localStorage.getItem(k); } catch (_) { return null; } }
@@ -224,7 +228,21 @@ function toolState(t) {
   if (t.running) return 'running';
   return 'stopped';
 }
-const DOT = { busy: 'tb-dot tb-dot--busy', running: 'tb-dot tb-dot--ok', missing: 'tb-dot tb-dot--danger', stopped: 'tb-dot' };
+// 有新版（已檢查過、版本相符）：側欄黃點、總覽「更新」鈕與指標
+function updateOffer(t) {
+  const c = t && updateChecks.get(t.id);
+  return c && !c.pending && c.offer && c.current === t.version ? c.offer : null;
+}
+// 總覽／側欄只在還沒檢查過時查一次（伺服器有 2 分鐘快取＋ETag）；過期重查交給工具頁與管理工具頁
+function peekUpdates() {
+  for (const t of visibleTools()) if (t.canUpdate && t.installed && !updateChecks.has(t.id)) ensureUpdateCheck(t);
+}
+function navDotState(t) {
+  const s = toolState(t);
+  return s === 'stopped' && updateOffer(t) ? 'update' : s;
+}
+const DOT = { busy: 'tb-dot tb-dot--busy', running: 'tb-dot tb-dot--ok', missing: 'tb-dot tb-dot--danger', stopped: 'tb-dot',
+  update: 'tb-dot tb-dot--warn' };
 const BADGE = {
   busy: ['tb-badge tb-badge--accent', '處理中'], running: ['tb-badge tb-badge--ok', '執行中'],
   missing: ['tb-badge tb-badge--danger', '未安裝'], stopped: ['tb-badge', '未啟動'],
@@ -250,11 +268,42 @@ function busyLabel(action) {
 // 工具頁面狀態（表單、進行中的工作面板等）完整保留；工具停止或 port 變更才銷毀。
 const frames = new Map();   // id -> { panel, frame, url, origin }
 
-function hubStyle() { return document.documentElement.dataset.hubBg || 'plain'; }
+// 風格（ui-kit 4.0 data-style）。classic＝0.5.x 外觀，配色另由 hub.bg（17 種）決定。
+const LOOKS = {
+  lite: ['液態玻璃・輕量', '半透明面板與高光邊，不吃效能'],
+  liquid: ['液態玻璃', '完整毛玻璃與光暈，較吃顯示卡'],
+  flat: ['簡潔扁平', '白底細線，最安靜'],
+  pro: ['深色專業', '密度高、直角，底部有狀態列'],
+  soft: ['柔光', '新擬物，浮起與凹陷的陰影'],
+  aurora: ['極光', '漸層細框與柔和背景'],
+  brutal: ['粗框', '粗黑框、實色陰影'],
+  term: ['終端機', '等寬字、直角，綠色系'],
+  paper: ['紙本', '米色底、襯線標題'],
+  neon: ['霓虹', '深底與發光邊'],
+  tonal: ['色塊', '大圓角、整塊色調'],
+  classic: ['經典', '0.5.x 的外觀，可再選 17 種配色'],
+};
+// 嵌入的工具若還是 ui-kit 3.x（看不懂 style），改送最接近的舊配色（bg）
+const LOOK_BG = { lite: 'glass', liquid: 'liquid', flat: 'plain', pro: 'graphite', soft: 'pearl', aurora: 'glow',
+  brutal: 'contrast', term: 'black', paper: 'warm', neon: 'cyber', tonal: 'nord' };
+function savedBg() { const v = load('hub.bg'); return BG_NAMES[v] ? v : 'graphite'; }
+function hubStyle() {
+  const look = TbTheme.get().style;
+  return look === 'classic' ? savedBg() : (LOOK_BG[look] || 'plain');
+}
+// Hub 自己：只有經典風格才掛舊配色（data-hub-bg），其他風格交給 ui-kit 4.0
+function applyHubBg() {
+  const root = document.documentElement;
+  const bg = TbTheme.get().style === 'classic' ? savedBg() : 'plain';
+  if (bg === 'plain') delete root.dataset.hubBg; else root.dataset.hubBg = bg;
+}
 
+function themeMessage() {
+  const { mode, accent, style } = TbTheme.get();
+  return { type: 'tb-theme', mode, accent, style, bg: hubStyle() };
+}
 function sendFrameTheme(rec) {
-  const { mode, accent } = TbTheme.get();
-  rec.frame.contentWindow?.postMessage({ type: 'tb-theme', mode, accent, bg: hubStyle() }, rec.origin);
+  rec.frame.contentWindow?.postMessage(themeMessage(), rec.origin);
 }
 
 function createFrame(t) {
@@ -344,6 +393,7 @@ function syncFrames() {
 // 主題變更：广播給所有 frame（含隱藏中的，切回來時也是正確主題）
 function postThemeToFrames() {
   for (const rec of frames.values()) sendFrameTheme(rec);
+  if (kitFrame) kitFrame.contentWindow?.postMessage(themeMessage(), location.origin);
 }
 
 function showFrame(t) {
@@ -356,11 +406,11 @@ function showFrame(t) {
 function renderNav() {
   els.nav.innerHTML = '';
   for (const t of visibleTools()) {
-    const s = toolState(t);
+    const s = navDotState(t);
     const a = el('a', 'tb-nav__item hub-nav__tool');
     a.href = `?tool=${encodeURIComponent(t.id)}`;
     if (state.page === 'tool' && t.id === state.selected) a.setAttribute('aria-current', 'page');
-    a.title = `${t.name}｜${stateLabel(t)}`;
+    a.title = `${t.name}｜${stateLabel(t)}${updateOffer(t) ? `｜有新版 v${updateOffer(t).version}` : ''}`;
     a.innerHTML = toolIconHtml(t, { anim: 'pop' });
     a.appendChild(el('span', 'tb-nav__label', t.name));
     const dot = el('span', `${DOT[s]} hub-nav__dot${s === 'running' && !t.running.managed ? ' hub-dot--external' : ''}`);
@@ -375,6 +425,8 @@ function renderNav() {
   else els.navSettings.removeAttribute('aria-current');
   if (state.page === 'manage') $('navManage').setAttribute('aria-current', 'page');
   else $('navManage').removeAttribute('aria-current');
+  if (state.page === 'kit') $('navKit').setAttribute('aria-current', 'page');
+  else $('navKit').removeAttribute('aria-current');
   // 窄版頂部列會橫向捲動：換頁時把目前的項目捲進畫面（輪詢重畫時不動，避免畫面跳）
   const cur = state.page + ':' + (state.page === 'tool' ? state.selected : '') + ':' + els.nav.children.length;
   if (cur !== renderNav.last) {
@@ -496,9 +548,12 @@ function renderDash() {
 
   // 卡片是整組重建的：資料（含 busy／activity）沒變就不重建，
   // 否則 5 秒輪詢會重置過渡動畫，也容易打斷正在懸浮操作按鈕的滑鼠。
-  const fp = JSON.stringify([state.tools, state.busy, state.activity]);
+  peekUpdates();
+  const offers = visibleTools().map((t) => (updateOffer(t) ? t.id + '@' + updateOffer(t).version : '')).join(',');
+  const fp = JSON.stringify([state.tools, state.busy, state.activity, offers]);
   if (fp === state.dashFp) return;
   state.dashFp = fp;
+  renderMetrics();
 
   els.dashGrid.innerHTML = '';
   const linksBox = $('dashLinks');
@@ -534,41 +589,40 @@ function renderDash() {
     else sub = [t.runtimeDetail, t.version ? `v${t.version}` : ''].filter(Boolean).join(' · ');
     card.appendChild(el('div', 'tb-muted tb-small hub-tool-card__sub', sub));
 
-    // 快速操作：懸浮／鍵盤聚焦才浮現的小钮（啟動中/停止中常駐以顯示 spinner）；
-    // 規則與工具頁相同——啟動只給未啟動、停止只給執行中。
+    // 操作鈕常駐（0.6.0）：未啟動→啟動；執行中→開啟、停止、新視窗；有新版→更新。規則與工具頁相同。
     if (busy) card.classList.add('is-busy-acts');
     const acts = el('div', 'hub-tool-card__acts');
-    if (t.installed && t.web) {
+    const btn = (cls, label, iconName, anim, onClick, title) => {
+      const b = el('button', 'tb-btn tb-btn--sm' + (cls ? ' ' + cls : ''));
+      b.type = 'button';
+      b.innerHTML = icon(iconName, { anim }) + (label ? `<span>${label}</span>` : '');
+      if (title) { b.title = title; b.setAttribute('aria-label', title); }
+      b.addEventListener('click', (ev) => { ev.stopPropagation(); onClick(); });
+      acts.appendChild(b);
+      return b;
+    };
+    if (t.installed && (t.web || t.cli)) {
       if (s === 'stopped' || busy === 'start') {
-        const sb = el('button', 'tb-btn tb-btn--icon');
-        sb.type = 'button';
-        sb.title = '啟動';
-        sb.innerHTML = icon('play', { anim: 'nudge' });
+        const sb = btn('tb-btn--primary', '啟動', 'play', 'nudge', () => startTool(t.id));
         sb.disabled = s !== 'stopped';
         sb.classList.toggle('is-busy', busy === 'start');
-        sb.addEventListener('click', (ev) => { ev.stopPropagation(); startTool(t.id); });
-        acts.appendChild(sb);
       }
+      if (s === 'running') btn('tb-btn--primary', '開啟', 'chevron-right', 'nudge', () => select(t.id));
       if (s === 'running' || busy === 'stop') {
-        const pb = el('button', 'tb-btn tb-btn--icon tb-btn--danger');
-        pb.type = 'button';
-        pb.title = (t.running && !t.running.managed) ? '停止（外部啟動的工具）' : '停止';
-        pb.innerHTML = icon('square', { anim: 'pop' });
+        const pb = btn('tb-btn--danger', '停止', 'square', 'pop', () => stopTool(t.id),
+          (t.running && !t.running.managed) ? '停止（外部啟動的工具）' : '');
         pb.disabled = s !== 'running';
         pb.classList.toggle('is-busy', busy === 'stop');
-        pb.addEventListener('click', (ev) => { ev.stopPropagation(); stopTool(t.id); });
-        acts.appendChild(pb);
       }
-      if (s === 'running') {
-        const ob = el('button', 'tb-btn tb-btn--icon');
-        ob.type = 'button';
-        ob.title = '在新視窗開啟';
-        ob.innerHTML = icon('external-link', { anim: 'nudge' });
-        ob.addEventListener('click', (ev) => {
-          ev.stopPropagation();
-          window.open(t.running.url, '_blank', 'noopener');
-        });
-        acts.appendChild(ob);
+      const offer = updateOffer(t);
+      if (offer && (s === 'stopped' || s === 'running' || busy === 'update')) {
+        const ub = btn('hub-btn-update', busy === 'update' ? '更新中…' : `更新 v${offer.version}`, 'download', 'bounce', () => applyUpdate(t));
+        ub.disabled = Boolean(busy);
+        ub.classList.toggle('is-busy', busy === 'update');
+      }
+      if (s === 'running' && t.web) {
+        btn('tb-btn--icon tb-btn--ghost hub-tool-card__pop', '', 'external-link', 'nudge',
+          () => window.open(t.running.url, '_blank', 'noopener'), '在新視窗開啟');
       }
     }
     card.appendChild(acts);
@@ -620,37 +674,81 @@ const ACT_BADGE = {
   fail: ['tb-badge tb-badge--danger', '失敗'],
 };
 
+function dayLabel(ms) {
+  const d = new Date(ms), today = new Date();
+  const start = new Date(today.getFullYear(), today.getMonth(), today.getDate()).getTime();
+  if (ms >= start) return '今天';
+  if (ms >= start - 86400e3) return '昨天';
+  return `${d.getMonth() + 1} 月 ${d.getDate()} 日`;
+}
+function todayStart() { const n = new Date(); return new Date(n.getFullYear(), n.getMonth(), n.getDate()).getTime(); }
+const TL_TONE = { ok: 'ok', warn: 'warn', fail: 'danger' };
+
 function renderActivity() {
   if (!els.dashActs) return;
   els.dashActs.innerHTML = '';
-  const items = (state.activity && state.activity.result) || [];
+  const items = ((state.activity && state.activity.result) || []).slice(0, 12);
   if (!items.length) {
-    els.dashActs.appendChild(el('div', 'tb-muted tb-small', '目前沒有工作記錄；工具執行過工作後會顯示在這裡。'));
+    els.dashActs.appendChild(el('li', 'tb-muted tb-small hub-timeline__empty', '目前沒有工作記錄；工具執行過工作後會顯示在這裡。'));
     return;
   }
+  let group = '';
   for (const a of items) {
-    const row = el('div', 'tb-card tb-card--interactive hub-act');
-    row.tabIndex = 0;
-    const ic = el('span', `hub-act__icon hub-act__icon--${a.status}`);
-    ic.innerHTML = icon(ACT_ICON[a.status] || 'info');
-    row.appendChild(ic);
-    const main = el('div', 'hub-act__main');
-    const ttl = el('div', 'hub-act__title');
+    const g = a.time ? dayLabel(a.time) : '';
+    if (g !== group) { group = g; els.dashActs.appendChild(el('li', 'tb-timeline__group', g || '時間不明')); }
+    const li = el('li', `tb-timeline__item tb-timeline__item--${TL_TONE[a.status] || 'accent'} hub-tl`);
+    const tm = a.time ? new Date(a.time).toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit', hour12: false }) : '';
+    li.appendChild(el('span', 'tb-timeline__time', tm));
+    li.appendChild(el('span', 'tb-timeline__dot'));
+    const body = el('div', 'hub-tl__body');
+    const ttl = el('div', 'tb-timeline__title');
     ttl.appendChild(document.createTextNode(a.title || ''));
-    main.appendChild(ttl);
-    const src = toolById(a.tool);
-    // 工具名放副標（標題常超長，放進去會被截斷）
-    main.appendChild(el('div', 'tb-muted tb-small hub-act__sub',
-      [src ? src.name : '', a.detail, a.time ? fmtAgo(a.time) : ''].filter(Boolean).join(' · ') || '—'));
-    row.appendChild(main);
     const bd = ACT_BADGE[a.status];
-    if (bd) row.appendChild(el('span', bd[0], bd[1]));
+    if (bd) ttl.appendChild(el('span', bd[0] + ' hub-tl__badge', bd[1]));
+    body.appendChild(ttl);
+    const src = toolById(a.tool);
+    body.appendChild(el('div', 'tb-timeline__sub', [src ? src.name : '', a.detail].filter(Boolean).join(' · ') || '—'));
+    li.appendChild(body);
     if (src) {
-      row.addEventListener('click', () => select(a.tool));
-      row.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') select(a.tool); });
+      li.tabIndex = 0;
+      li.setAttribute('role', 'link');
+      li.title = `開啟 ${src.name}` + (a.time ? `（${fmtAgo(a.time)}）` : '');
+      li.addEventListener('click', () => select(a.tool));
+      li.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') select(a.tool); });
     }
-    els.dashActs.appendChild(row);
+    els.dashActs.appendChild(li);
   }
+}
+
+// 總覽上方 4 個指標：執行中工具、可更新、今天的工作、今天失敗（資料來自 /api/tools、更新檢查、/api/activity）
+function renderMetrics() {
+  const box = $('dashMetrics');
+  if (!box) return;
+  const tools = visibleTools().filter((t) => !t.url);
+  const run = tools.filter((t) => t.running);
+  const ext = run.filter((t) => !t.running.managed).length;
+  const upd = tools.filter((t) => updateOffer(t));
+  const pending = tools.some((t) => t.canUpdate && updateChecks.get(t.id)?.pending);
+  const acts = ((state.activity && state.activity.result) || []).filter((a) => a.time >= todayStart());
+  const fails = acts.filter((a) => a.status === 'fail').length;
+  const warns = acts.filter((a) => a.status === 'warn').length;
+  const metric = (tone, label, value, sub, onClick, title) => {
+    const m = el(onClick ? 'button' : 'div', 'tb-metric' + (tone ? ` tb-metric--${tone}` : ''));
+    if (onClick) { m.type = 'button'; m.addEventListener('click', onClick); }
+    if (title) m.title = title;
+    m.append(el('span', 'tb-metric__label', label), el('span', 'tb-metric__value', String(value)));
+    if (sub) m.appendChild(el('span', 'tb-metric__sub', sub));
+    return m;
+  };
+  box.replaceChildren(
+    metric(run.length ? 'ok' : '', '執行中的工具', `${run.length} / ${tools.length}`,
+      run.length ? run.map((t) => t.name).join('、') + (ext ? `（${ext} 個外部啟動）` : '') : '都沒有在執行'),
+    metric(upd.length ? 'warn' : '', '可以更新', pending && !upd.length ? '…' : upd.length,
+      upd.length ? upd.map((t) => `${t.name} v${updateOffer(t).version}`).join('、') : (pending ? '檢查中' : '都是最新版'),
+      upd.length ? () => { state.page = 'manage'; setUrl(); renderAll(); } : null, upd.length ? '到管理工具更新' : ''),
+    metric('', '今天的工作', acts.length, acts.length ? `${acts.length - fails - warns} 成功${warns ? ` · ${warns} 有略過` : ''}` : '今天還沒有工作'),
+    metric(fails ? 'danger' : '', '今天失敗', fails, fails ? '看下方「最近的工作」' : '沒有失敗'),
+  );
 }
 
 function renderAll() {
@@ -659,16 +757,19 @@ function renderAll() {
   els.pageSettings.classList.toggle('tb-hidden', state.page !== 'settings');
   els.pageDash.classList.toggle('tb-hidden', state.page !== 'dash');
   $('pageManage').classList.toggle('tb-hidden', state.page !== 'manage');
+  $('pageKit').classList.toggle('tb-hidden', state.page !== 'kit');
   renderNav();
+  renderStatusBar();
   if (state.page === 'tool') renderTool();
   if (state.page === 'settings') { renderUpdateButton(els.hubUpdate, hubUpdateTarget()); renderHubStatus(); }
   if (state.page === 'dash') renderDash();
   if (state.page === 'manage') renderLibrary();
+  if (state.page === 'kit') renderKit();
 }
 
 // ---------- 導覽 ----------
 function setUrl() {
-  const q = state.page !== 'tool' ? `?page=${state.page}`
+  const q = state.page !== 'tool' ? `?page=${state.page}${state.page === 'settings' ? `&tab=${state.setTab}` : ''}`
     : (state.selected ? `?tool=${encodeURIComponent(state.selected)}` : location.pathname);
   history.replaceState(null, '', q);
 }
@@ -687,11 +788,18 @@ function select(id) {
   renderAll();
 }
 
-function openSettings() {
+function openSettings(tab) {
   state.page = 'settings';
+  if (tab) setSettingsTab(tab);
   setUrl();
   renderAll();
   loadPython();
+}
+function openPage(page) {
+  if (page === 'settings') { openSettings(); return; }
+  state.page = page;
+  setUrl();
+  renderAll();
 }
 
 // ---------- Hub 與工具操作 ----------
@@ -707,7 +815,7 @@ async function refresh() {
       if (state.page === 'tool') setUrl();
     }
     if (state.page === 'dash') {   // 總覽頁多取 uptime 與「最近的工作」（各一個請求，失敗各自降級）
-      const [hb, act] = await Promise.allSettled([apiGet('/api/health'), apiGet('/api/activity?limit=12')]);
+      const [hb, act] = await Promise.allSettled([apiGet('/api/health'), apiGet('/api/activity?limit=40')]);
       if (state.hubClosed) return;
       state.hub = hb.status === 'fulfilled' ? hb.value : null;
       state.hubAt = performance.now();
@@ -745,6 +853,8 @@ async function shutdownHub() {
   els.dashRefresh.disabled = true;
   els.navSettings.classList.add('tb-hidden');
   els.dashShutdown.classList.add('tb-hidden');
+  ['navKit', 'navSearch'].forEach((id) => $(id).classList.add('tb-hidden'));
+  if ($('palette').open) $('palette').close();
   openDash();
   toast('ok', 'Hub 已關閉');
 }
@@ -980,12 +1090,54 @@ function buildSwatches() {
     els.swatches.appendChild(b);
   }
 }
+// 風格預覽卡：每張是一個小縮圖（側欄＋卡片＋按鈕，顏色寫在 hub.css 的 .hub-look--<風格>）
+function buildLookCards() {
+  const box = $('lookCards');
+  box.innerHTML = '';
+  for (const k of TbTheme.styles) {
+    const [name, desc] = LOOKS[k] || [k, ''];
+    const b = el('button', `hub-look hub-look--${k}`);
+    b.type = 'button';
+    b.dataset.look = k;
+    b.setAttribute('role', 'radio');
+    const thumb = el('span', 'hub-look__thumb');
+    thumb.setAttribute('aria-hidden', 'true');
+    thumb.innerHTML = '<span class="hub-look__side"></span><span class="hub-look__main"><span class="hub-look__card"></span>'
+      + '<span class="hub-look__card hub-look__card--2"></span><span class="hub-look__btn"></span></span>';
+    const text = el('span', 'hub-look__text');
+    text.append(el('span', 'hub-look__name', name), el('span', 'hub-look__desc', desc));
+    b.append(thumb, text);
+    if (k === 'lite') b.appendChild(el('span', 'tb-badge tb-badge--accent hub-look__tag', '預設'));
+    b.addEventListener('click', () => TbTheme.setStyle(k));
+    box.appendChild(b);
+  }
+  // 方向鍵在風格之間移動（radiogroup）
+  box.addEventListener('keydown', (ev) => {
+    const items = [...box.querySelectorAll('.hub-look')];
+    const i = items.indexOf(document.activeElement);
+    if (i < 0) return;
+    const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[ev.key];
+    if (!step) return;
+    ev.preventDefault();
+    const next = items[(i + step + items.length) % items.length];
+    next.focus();
+    TbTheme.setStyle(next.dataset.look);
+  });
+}
 function syncThemeControls() {
   const t = TbTheme.get();
   document.querySelectorAll('[data-mode]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.mode === t.mode)));
   els.swatches.querySelectorAll('.tb-swatch').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.accent === t.accent)));
+  $('lookCards').querySelectorAll('.hub-look').forEach((b) => {
+    const on = b.dataset.look === t.style;
+    b.setAttribute('aria-checked', String(on));
+    b.tabIndex = on ? 0 : -1;
+  });
+  els.bgSeg.classList.toggle('tb-hidden', t.style !== 'classic');
+  applyHubBg();
   renderThemeBtn();
   syncBgControls();
+  renderStatusBar();
 }
 document.querySelectorAll('[data-mode]').forEach((b) => b.addEventListener('click', () => TbTheme.set(b.dataset.mode)));
 document.addEventListener('tb-theme-change', () => { syncThemeControls(); postThemeToFrames(); });
@@ -1003,23 +1155,128 @@ els.navTheme.addEventListener('click', (ev) => {
   TbTheme.set(THEME_NEXT[TbTheme.get().mode] || 'light');
 });
 
-// ---------- 主題風格（localStorage hub.bg；hub-bg.js 繪製前先套） ----------
-const BG_NAMES = { graphite: '石墨', warm: '暖灰', nord: '冷灰藍', contrast: '高對比', black: '純黑', plain: '經典',
-  liquid: '液態玻璃', glass: '霧面玻璃', frost: '磨砂', metal: '金屬', pearl: '珠光', glow: '光暈', grid: '網格', dots: '點陣', dusk: '暮色', forest: '森林', mono: '黑白', cyber: '霓虹' };
+// ---------- 經典風格的配色（localStorage hub.bg；hub-bg.js 繪製前先套） ----------
 function setBg(v) {
   if (!BG_NAMES[v]) return;
   save('hub.bg', v);
-  if (v === 'plain') delete document.documentElement.dataset.hubBg;
-  else document.documentElement.dataset.hubBg = v;
+  applyHubBg();
   syncBgControls();
   postThemeToFrames();
 }
 function syncBgControls() {
-  const cur = hubStyle();
+  const cur = savedBg();
   els.bgSeg.querySelectorAll('[data-bg]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.bg === cur)));
 }
 els.bgSeg.querySelectorAll('[data-bg]').forEach((b) => b.addEventListener('click', () => setBg(b.dataset.bg)));
 
+// ---------- 設定頁左側選單 ----------
+const SET_TABS = ['look', 'python', 'update', 'advanced', 'about'];
+function setSettingsTab(tab) {
+  if (!SET_TABS.includes(tab)) tab = 'look';
+  state.setTab = tab;
+  save('hub.setTab', tab);
+  document.querySelectorAll('#setNav [data-set]').forEach((b) => {
+    if (b.dataset.set === tab) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
+  });
+  document.querySelectorAll('[data-set-panel]').forEach((p) => { p.hidden = p.dataset.setPanel !== tab; });
+  if (state.page === 'settings') setUrl();
+}
+document.querySelectorAll('#setNav [data-set]').forEach((b) => b.addEventListener('click', () => setSettingsTab(b.dataset.set)));
+$('setNav').addEventListener('keydown', (ev) => {
+  const step = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[ev.key];
+  if (!step) return;
+  ev.preventDefault();
+  const tabs = [...document.querySelectorAll('#setNav [data-set]')];
+  const i = Math.max(0, tabs.findIndex((b) => b.dataset.set === state.setTab));
+  const next = tabs[(i + step + tabs.length) % tabs.length];
+  setSettingsTab(next.dataset.set);
+  next.focus();
+});
+
+// ---------- 底部狀態列（只在「深色專業」風格顯示，見 hub.css） ----------
+function renderStatusBar() {
+  const bar = $('statusBar');
+  if (!bar || TbTheme.get().style !== 'pro') return;
+  const hubText = state.hub ? `127.0.0.1:${state.hub.port}` : location.host;
+  $('sbHub').lastElementChild.textContent = state.hubClosed ? 'Hub 已關閉' : hubText;
+  const tools = visibleTools().filter((t) => !t.url);
+  const run = tools.filter((t) => t.running).length;
+  $('sbRun').lastElementChild.textContent = state.loaded ? `${run} / ${tools.length} 個工具執行中` : '讀取中…';
+  $('sbRun').firstElementChild.className = run ? 'tb-dot tb-dot--ok' : 'tb-dot';
+  const busy = Object.entries(state.busy);
+  $('sbJob').classList.toggle('tb-hidden', !busy.length);
+  if (busy.length) {
+    const [id, action] = busy[0];
+    const t = toolById(id) || (id === 'dev-toolbox' ? { name: 'Hub' } : { name: id });
+    $('sbJob').lastElementChild.textContent = `${t.name}：${busyLabel(action) || '處理中…'}`;
+  }
+  const { style, resolved } = TbTheme.get();
+  $('sbLook').textContent = `${(LOOKS[style] || [style])[0]} · ${resolved === 'dark' ? '深色' : '淺色'}`;
+}
+$('sbSearch').addEventListener('click', () => openPalette());
+
+// ---------- 元件範例頁 ----------
+let kitFrame = null;
+function kitUrl() {
+  const q = new URLSearchParams(TbTheme.query());
+  q.set('embedded', '1');
+  return `/kit-demo/demo.html?${q}`;
+}
+function setKitTab(tab) {
+  state.kitTab = tab === 'versions' ? 'versions' : 'demo';
+  document.querySelectorAll('[data-kit-tab]').forEach((b) => {
+    b.setAttribute('aria-selected', String(b.dataset.kitTab === state.kitTab));
+    b.setAttribute('aria-pressed', String(b.dataset.kitTab === state.kitTab));
+  });
+  document.querySelectorAll('[data-kit-pane]').forEach((p) => { p.hidden = p.dataset.kitPane !== state.kitTab; });
+  renderKit();
+}
+document.querySelectorAll('[data-kit-tab]').forEach((b) => b.addEventListener('click', () => setKitTab(b.dataset.kitTab)));
+$('kitPopout').addEventListener('click', () => {
+  const q = new URLSearchParams(TbTheme.query());   // 獨立開啟：不帶 embedded，示範頁自己的風格切換可用
+  window.open(`/kit-demo/demo.html?${q}`, '_blank', 'noopener');
+});
+function verParts(v) { return String(v || '').split('.').map((n) => parseInt(n, 10) || 0); }
+function renderKit() {
+  const hubKit = state.hub && state.hub.uiKit;
+  $('kitVersion').textContent = hubKit ? `　目前 ui-kit v${hubKit}` : '';
+  if (state.kitTab === 'demo') {
+    if (!kitFrame) {
+      const box = $('kitDemo');
+      if (state.hub && Array.isArray(state.hub.features) && !state.hub.features.includes('kit-demo')) {
+        box.replaceChildren(el('div', 'tb-callout', RESTART_MSG));
+        return;
+      }
+      kitFrame = el('iframe', 'hub-kit__frame');
+      kitFrame.title = 'ui-kit 元件範例';
+      kitFrame.setAttribute('referrerpolicy', 'no-referrer');
+      kitFrame.addEventListener('load', () => kitFrame.contentWindow?.postMessage(themeMessage(), location.origin));
+      kitFrame.src = kitUrl();
+      box.replaceChildren(kitFrame);
+    }
+    return;
+  }
+  const body = $('kitTable');
+  body.innerHTML = '';
+  const rows = [{ name: 'Dev-Toolbox Hub', version: state.hub?.version, uiKit: hubKit, hub: true }]
+    .concat(visibleTools().filter((t) => !t.url && t.installed));
+  for (const t of rows) {
+    const tr = el('tr');
+    const name = el('td');
+    name.innerHTML = t.hub ? icon('terminal', { size: 15 }) : toolIconHtml(t, { size: 15 });
+    name.appendChild(el('span', 'hub-kit__name', t.name));
+    tr.appendChild(name);
+    tr.appendChild(el('td', 'tb-mono', t.version ? `v${t.version}` : '—'));
+    tr.appendChild(el('td', 'tb-mono', t.uiKit ? `v${t.uiKit}` : '—'));
+    const st = el('td');
+    const major = verParts(t.uiKit)[0];
+    st.appendChild(!t.uiKit ? el('span', 'tb-badge', t.uiKit === undefined ? '需要重新啟動 Hub' : '讀不到')
+      : major >= 4 ? el('span', 'tb-badge tb-badge--ok', '支援新風格')
+      : el('span', 'tb-badge tb-badge--warn', '舊版，用相近配色'));
+    tr.appendChild(st);
+    body.appendChild(tr);
+  }
+}
 
 // ---------- 設定：Python ----------
 function pyMode() {
@@ -1806,6 +2063,119 @@ els.btnPopout.addEventListener('click', () => {
   if (t && t.running) window.open(t.running.url, '_blank', 'noopener');
 });
 
+// ---------- 指令面板（Ctrl+K）：工具、頁面、風格、深淺色、啟動／停止 ----------
+// 焦點在嵌入的工具畫面裡時，Ctrl+K 會被工具收走（跨來源，Hub 收不到）；先點一下 Hub 的側欄或工具列再按。
+const palette = { items: [], shown: [], index: 0 };
+function paletteItems() {
+  const out = [];
+  const add = (group, label, iconHtml, run, keys = '', hint = '') => out.push({ group, label, iconHtml, run, keys, hint });
+  for (const t of visibleTools()) {
+    const s = toolState(t);
+    const hint = t.url ? '網站連結' : s === 'running' ? '執行中' : s === 'missing' ? '未安裝' : updateOffer(t) ? `有新版 v${updateOffer(t).version}` : '未啟動';
+    add('工具', t.name, toolIconHtml(t), () => (t.url ? openLink(t) : select(t.id)), `${t.id} ${t.desc || ''} tool 工具`, hint);
+  }
+  add('頁面', '總覽', icon('layout-dashboard'), openDash, 'dashboard home overview zonglan');
+  add('頁面', '管理工具', icon('layers'), () => openPage('manage'), 'manage library install 安裝 匯入 連結');
+  add('頁面', '元件範例', icon('palette'), () => openPage('kit'), 'kit ui-kit component demo 元件');
+  const SET_NAMES = { look: ['外觀', 'palette', 'appearance theme style 風格 強調色'], python: ['Python 直譯器', 'terminal', 'python venv'],
+    update: ['更新', 'refresh-cw', 'update cleanup 清理'], advanced: ['進階', 'triangle-alert', 'advanced reset 重設'], about: ['關於', 'info', 'about version license 版本 授權'] };
+  for (const [k, [name, ic, keys]] of Object.entries(SET_NAMES)) add('頁面', `設定 › ${name}`, icon(ic), () => openSettings(k), `settings 設定 ${keys}`);
+  for (const t of visibleTools()) {
+    if (t.url || !t.installed || !(t.web || t.cli) || state.busy[t.id]) continue;
+    if (toolState(t) === 'stopped') add('指令', `啟動 ${t.name}`, icon('play'), () => startTool(t.id), `start run ${t.id}`);
+    if (toolState(t) === 'running') add('指令', `停止 ${t.name}`, icon('square'), () => stopTool(t.id), `stop ${t.id}`);
+    if (updateOffer(t)) add('指令', `更新 ${t.name} 到 v${updateOffer(t).version}`, icon('download'), () => applyUpdate(t), `update ${t.id}`);
+  }
+  const cur = TbTheme.get();
+  for (const k of TbTheme.styles) {
+    add('風格', `風格：${LOOKS[k][0]}`, icon('palette'), () => TbTheme.setStyle(k), `style look theme ${k} ${LOOKS[k][1]}`, k === cur.style ? '目前' : '');
+  }
+  for (const [m, [ic, label]] of Object.entries(THEME_META)) {
+    add('風格', `深淺色：${label}`, icon(ic), () => TbTheme.set(m), `mode theme dark light ${m}`, m === cur.mode ? '目前' : '');
+  }
+  add('指令', '重新整理工具狀態', icon('refresh-cw'), () => refresh(), 'refresh reload');
+  if (matchMedia('(min-width: 961px)').matches) {
+    const collapsed = document.documentElement.dataset.hubSide === 'collapsed';
+    add('指令', collapsed ? '展開側欄' : '收合側欄', icon(collapsed ? 'panel-left-open' : 'panel-left-close'), () => setSideCollapsed(!collapsed), 'sidebar side');
+  }
+  return out;
+}
+function paletteFilter(q) {
+  const terms = q.toLowerCase().split(/\s+/).filter(Boolean);
+  if (!terms.length) return palette.items.filter((it) => it.group !== '風格' || it.label.startsWith('風格：'));
+  return palette.items.filter((it) => {
+    const hay = `${it.label} ${it.keys} ${it.group}`.toLowerCase();
+    return terms.every((w) => hay.includes(w));
+  });
+}
+function renderPalette() {
+  const list = $('paletteList');
+  list.innerHTML = '';
+  palette.shown = paletteFilter($('paletteInput').value);
+  palette.index = Math.min(palette.index, Math.max(0, palette.shown.length - 1));
+  if (!palette.shown.length) { list.appendChild(el('div', 'hub-palette__empty', '找不到符合的項目')); return; }
+  let group = '';
+  palette.shown.forEach((it, i) => {
+    if (it.group !== group) { group = it.group; list.appendChild(el('div', 'hub-palette__group', group)); }
+    const row = el('div', 'hub-palette__item');
+    row.id = `pal-${i}`;
+    row.setAttribute('role', 'option');
+    row.setAttribute('aria-selected', String(i === palette.index));
+    const ic = el('span', 'hub-palette__icon');
+    ic.innerHTML = it.iconHtml;
+    row.append(ic, el('span', 'hub-palette__label', it.label));
+    if (it.hint) row.appendChild(el('span', 'hub-palette__hint', it.hint));
+    row.addEventListener('mousemove', () => { if (palette.index !== i) { palette.index = i; markPalette(); } });
+    row.addEventListener('click', () => runPalette(i));
+    list.appendChild(row);
+  });
+  markPalette();
+}
+function markPalette() {
+  const list = $('paletteList');
+  list.querySelectorAll('.hub-palette__item').forEach((r) => r.setAttribute('aria-selected', String(r.id === `pal-${palette.index}`)));
+  const cur = $(`pal-${palette.index}`);
+  $('paletteInput').setAttribute('aria-activedescendant', cur ? cur.id : '');
+  if (cur) cur.scrollIntoView({ block: 'nearest' });
+}
+function runPalette(i) {
+  const it = palette.shown[i];
+  if (!it) return;
+  $('palette').close();
+  it.run();
+}
+function openPalette() {
+  const dlg = $('palette');
+  if (dlg.open) { dlg.close(); return; }
+  if (state.hubClosed) return;
+  palette.items = paletteItems();
+  palette.index = 0;
+  $('paletteInput').value = '';
+  renderPalette();
+  dlg.showModal();
+  $('paletteInput').focus();
+}
+$('paletteInput').addEventListener('input', () => { palette.index = 0; renderPalette(); });
+$('paletteInput').addEventListener('keydown', (ev) => {
+  const n = palette.shown.length;
+  if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
+    ev.preventDefault();
+    if (n) { palette.index = (palette.index + (ev.key === 'ArrowDown' ? 1 : -1) + n) % n; markPalette(); }
+  } else if (ev.key === 'Enter') {
+    ev.preventDefault();
+    runPalette(palette.index);
+  }
+});
+$('palette').addEventListener('click', (ev) => { if (ev.target === $('palette')) $('palette').close(); });   // 點外面關閉
+document.addEventListener('keydown', (ev) => {
+  if ((ev.ctrlKey || ev.metaKey) && !ev.altKey && !ev.shiftKey && ev.key.toLowerCase() === 'k') {
+    ev.preventDefault();
+    openPalette();
+  }
+});
+$('navSearch').addEventListener('click', openPalette);
+$('navKit').addEventListener('click', (ev) => { ev.preventDefault(); openPage('kit'); });
+
 // ---------- 啟動 ----------
 // ---------- 側欄收合（寬螢幕；記住在 localStorage hub.side）與窄版橫向捲動提示 ----------
 // 收合時沒有另外的展開鈕：點 Dev-Toolbox 的 logo 就展開（滑過時 logo 換成展開圖示）
@@ -1865,6 +2235,9 @@ new MutationObserver(syncNavFade).observe(els.nav, { childList: true });
   syncSideFade();
   syncNavFade();
   buildSwatches();
+  buildLookCards();
+  setSettingsTab(state.setTab);
+  setKitTab('demo');
   syncThemeControls();
   renderAll();
   if (state.page === 'settings') loadPython();

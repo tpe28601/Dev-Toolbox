@@ -1,7 +1,7 @@
-/* hub-bg.js — Hub 主題風格：繪製前先套用，避免閃爍。
- * 風格：?bg= 參數 > localStorage hub.bg > graphite（石墨，預設）。
- *   plain＝經典（ui-kit 原色，不設 data-hub-bg 屬性）；其他值見 hub.css 的 data-hub-bg。
- * 風格強度固定「明顯」，目前風格會同步給嵌入的工具頁面。 */
+/* hub-bg.js — 0.5.x 的 17 種配色（data-hub-bg）：繪製前先套用，避免閃爍。
+ * 0.6.0 起風格改由 ui-kit 4.0 的 data-style 決定（tb-theme.js，預設 lite＝液態玻璃・輕量）；
+ * 只有風格選「經典」（classic）時才套舊配色：?bg= 參數 > localStorage hub.bg > graphite（石墨）。
+ *   plain＝經典原色（不設 data-hub-bg 屬性）；其他值見 hub.css／tool-theme.css 的 data-hub-bg。 */
 (function () {
   'use strict';
   var BG = ['graphite', 'warm', 'nord', 'contrast', 'black', 'liquid', 'glass', 'frost', 'metal', 'pearl',
@@ -10,12 +10,13 @@
   root.dataset.hubStrength = 'bold';
   try {
     var q = new URLSearchParams(location.search);
+    var look = q.get('style') || localStorage.getItem('tb.style') || 'lite';
     var v = q.get('bg') || localStorage.getItem('hub.bg') || 'graphite';
-    if (BG.indexOf(v) >= 0) root.dataset.hubBg = v;
+    if (look === 'classic' && BG.indexOf(v) >= 0) root.dataset.hubBg = v;
     // 側欄收合狀態（只在寬螢幕生效，見 hub.css 的 data-hub-side）
     if (localStorage.getItem('hub.side') === 'collapsed') root.dataset.hubSide = 'collapsed';
   } catch (e) {
-    root.dataset.hubBg = 'graphite';   // 無痕模式：石墨、側欄展開
+    /* 無痕模式：tb-theme 用預設 lite，不套舊配色；側欄展開 */
   }
   // 圖示列（data-hub-rail）：寬螢幕手動收合，或 641–960px 自動變窄，兩者共用 hub.css 同一套收合樣式
   try {
