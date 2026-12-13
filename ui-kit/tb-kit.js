@@ -617,6 +617,7 @@
     var def = null;
     function max() {
       var parent = target.parentElement, total = parent ? (axis === 'x' ? parent.clientWidth : parent.clientHeight) : 0;
+      if (!total) return Infinity;   /* 還藏著（例如在沒顯示的分頁裡）：量不到寬度，先不夾上限 */
       return maxOpt <= 1 ? Math.max(min, total * maxOpt) : maxOpt;
     }
     function cur() { return axis === 'x' ? target.getBoundingClientRect().width : target.getBoundingClientRect().height; }
@@ -658,7 +659,8 @@
     handle.addEventListener('dblclick', function () { if (k) save(k, null); target.style[prop] = ''; target.style.flexBasis = ''; def = cur(); set(def, false); });
     window.addEventListener('resize', function () { var c = cur(); if (c > max()) set(max(), false); });
     var savedV = k && +load(k);
-    requestAnimationFrame(function () { def = cur(); set(savedV || def, false); });
+    /* 沒存過寬度就保留 CSS 預設，不寫死 inline 寬度：在隱藏分頁裡初始化時 cur() 是 0，會被夾成 min */
+    requestAnimationFrame(function () { def = cur(); if (savedV) set(savedV, false); else if (def) handle.setAttribute('aria-valuenow', Math.round(def)); });
     return { set: function (v) { set(v, true); }, reset: function () { handle.dispatchEvent(new MouseEvent('dblclick')); } };
   }
 

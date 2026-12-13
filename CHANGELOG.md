@@ -27,6 +27,9 @@
   - 3.x 的 class 全部保留；`<dialog class="tb-dialog">` 只有含 `.tb-dialog__content` 時才套 4.0 版面。
   - 示範頁 `ui-kit/demo/demo.html` 改寫成 4.0 全部元件；`Sync-UiKit.ps1` 會一併複製 `tb-kit.js`。
   - 嵌在 Hub 時，Hub 的舊配色（`bg`）只在 classic 下套用；`tb-kit.js` 與示範頁不再用 `style` 屬性（嚴格 CSP 也正常）。
+  - 嵌在 Hub 時（4.0 風格）工具的底改成透明，Hub 的背景直接透進來，看起來是同一片；Hub 的 iframe 也改透明，液態玻璃下工具外框不再多鋪一層底。
+  - `tbResize`／`tbSplit` 在還沒顯示的分頁裡初始化時，不會再把面板夾成最小寬度。
+  - `tb-icons.js` 再補 19 個圖示（activity、cpu、keyboard、pencil、server、sparkles 等）。
 
 ## [0.5.7] - 2026-12-10
 

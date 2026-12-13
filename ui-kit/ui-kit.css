@@ -629,7 +629,9 @@
 
 /* ============ 14. 風格套到既有元件 ============ */
 :root:where([data-style]:not([data-style=classic])) .tb-app { background-color: var(--tb-bg); background-image: var(--tb-bg-art); background-attachment: fixed; }
-:root:where([data-style][data-embedded]:not([data-style=classic])) .tb-app { background-image: none; }
+/* 嵌在 Hub 裡（4.0 風格）：工具不畫自己的底，透明讓 Hub 的背景透進來，跟 Hub 看起來是同一片 */
+:root:where([data-style][data-embedded]:not([data-style=classic])) { background: transparent; }
+:root:where([data-style][data-embedded]:not([data-style=classic])) .tb-app { background: transparent; }
 :root:where([data-style]:not([data-style=classic])) :is(.tb-card, .tb-side, .tb-jobpanel, .tb-list__item, .tb-choice) {
   background: var(--tb-sheen), var(--tb-surface); box-shadow: var(--tb-card-shadow), var(--tb-hi);
 }

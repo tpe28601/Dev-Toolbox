@@ -13,6 +13,8 @@
 /* 每個工具一個 panel＋iframe：切頁只 hide（tb-hidden），iframe 不重建、頁面狀態保留 */
 .hub-frame-panel { position: absolute; inset: 0; }
 .hub-frame-panel iframe { display: block; width: 100%; height: 100%; border: 0; background: var(--tb-bg); }
+/* 4.0 風格：iframe 透明，嵌入的 4.0 工具會把自己的底設成透明，看到的是 Hub 外框的玻璃面 */
+:root:not([data-style=classic]) .hub-frame-panel iframe { background: transparent; }  /* 不要改 color-scheme：跟裡面的工具不同時，Chrome 會把 iframe 畫成不透明底 */
 .hub-placeholder { flex: 1; overflow: auto; padding: var(--tb-space-5) var(--tb-space-2); }
 /* 停止中資訊卡：滿版兩欄（左：提示＋啟動；右：版本网關 port 資訊） */
 .hub-placeholder__card { width: 100%; margin: 0 auto; display: grid; align-items: start;
@@ -592,6 +594,8 @@ button.hub-about__link { border: 0; background: none; padding: 0; font: inherit;
   background: var(--tb-sheen), var(--tb-surface); border-color: var(--tb-border); box-shadow: var(--tb-hi), var(--tb-card-shadow);
   backdrop-filter: var(--tb-lq-fx); -webkit-backdrop-filter: blur(7px) saturate(190%); }
 :root[data-style=liquid] :is(.hub-menu, .hub-palette) { background-color: var(--tb-surface-solid); }
+/* 工具框本身不鋪底、不模糊：嵌入的 4.0 工具是透明的，底下的光暈要直接透出來（深色時鋪兩層半透明底會變一片黑） */
+:root[data-style=liquid] .hub-framebox { background: transparent; backdrop-filter: none; -webkit-backdrop-filter: none; }
 :root[data-style=liquid] .hub-palette { border-radius: 26px; }
 :root[data-style=liquid] :is(.hub-search-btn, .hub-palette__item) { border-radius: 999px; }
 /* 設定頁左側選單：不要做成一塊面板（之前在液態玻璃下被模糊＋飽和放大成一塊亮藍底） */
