@@ -28,6 +28,14 @@ $packages = [ordered]@{
         files = @('Agents-Cfg-Manager.ps1', 'Agents-Cfg-Manager-Web.ps1', 'CfgCore.ps1', 'cli-kit.ps1',
             'Run-Agents-Cfg-Manager.bat', 'Run-Agents-Cfg-Manager-Web.bat', 'ui')
     }
+    'bios-automation' = @{
+        dir = 'tools/Bios-Automation'
+        python = $true
+        # Explicit paths only: the old Bios-Automation.zip, tests and __pycache__ stay out of the package.
+        files = @('Run-CLI.bat', 'Run-MCP.bat', 'Run-Service.bat', 'Run-Soak.bat', 'Run-Web.bat', 'find-python.bat',
+            'mcp_server.py', 'standalone_update.py', 'VENDOR-LICENSES.md', 'bios_automation', 'docs/mcp-setup.md',
+            'tools/soak_loopback.py', 'tools/video_probe.py', 'ui', 'vendor')
+    }
     'build-runner' = @{
         dir = 'tools/Build-Runner'
         python = $true
@@ -54,6 +62,12 @@ $packages = [ordered]@{
         dir = 'tools/Key-Manager'
         python = $true
         files = @('run_windows.bat', 'web_server.py', 'pyproject.toml', 'THIRD_PARTY_NOTICES.md', 'src/key_manager')
+    }
+    'swb-list' = @{
+        dir = 'tools/SWB-List'
+        python = $true
+        files = @('Run-CLI.bat', 'Run-Web.bat', 'find-python.bat', 'swb_cli.py', 'swb_core.py', 'swb_pack.py', 'swb_web.py',
+            'standalone_update.py', 'core.js', 'dl_tpl.js', 'list.css', 'extension', 'ui')
     }
     'script-editor' = @{
         dir = 'tools/Script-Editor'
