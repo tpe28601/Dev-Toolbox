@@ -95,9 +95,7 @@ function Add-PythonRuntime([string]$Destination, [string]$Id) {
         if (-not (Test-Path -LiteralPath $dir -PathType Container)) { throw "PythonHome is missing $name." }
         $target = Join-Path $runtime $name
         [void][IO.Directory]::CreateDirectory($target)
-        $skip = @('site-packages', '__pycache__', 'test', 'tests', 'idlelib')
-        # KVM Scope creates its OCR environment with venv, which needs ensurepip.
-        if ($Id -ne 'kvm-scope') { $skip += 'ensurepip' }
+        $skip = @('site-packages', '__pycache__', 'test', 'tests', 'idlelib', 'ensurepip')
         & robocopy.exe $dir $target /E /XJ /XD @skip /XF '*.pyc' /NFL /NDL /NJH /NJS /NP | Out-Null
         if ($LASTEXITCODE -ge 8) { throw "Could not copy Python $name." }
     }
