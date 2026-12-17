@@ -65,8 +65,43 @@ foreach ($d in @($script:DataDir, (Join-Path $script:DataDir 'jobs'))) {
 function Get-Tools { Get-HubLibraryTools -IncludeCatalog }
 
 # ---------------- 執行中的工具服務 ----------------
-# $script:ToolProcs[id] = @{ Proc; Port; Url; OutFile; ErrFile; StartedAt }
+# $script:ToolProcs[id] = @{ Proc; Port; Url; OutFile; ErrFile; StartedAt; Keep; Origin }
 $script:ToolProcs = @{}
+
+# 「關閉 Hub 後工具繼續執行」：這種工具啟動時不帶 -ParentPid，Hub 關閉後仍在執行。
+# 把它們記在 DataDir\running-tools.json，下次開 Hub 時接回來管理（同一個行程才接）。
+$script:KeptToolsFile = Join-Path $script:DataDir 'running-tools.json'
+function Save-KeptTools {
+    $rows = @(foreach ($id in @($script:ToolProcs.Keys)) {
+        $e = $script:ToolProcs[$id]
+        if (-not $e.Keep) { continue }
+        try {
+            [pscustomobject]@{ id = $id; pid = [int]$e.Proc.Id; started = [string]$e.Proc.StartTime.ToUniversalTime().Ticks; port = [int]$e.Port
+                origin = [string]$e.Origin; outFile = [string]$e.OutFile; errFile = [string]$e.ErrFile }
+        } catch { }   # 行程剛好結束
+    })
+    try {
+        $tmp = "$($script:KeptToolsFile).tmp"
+        [System.IO.File]::WriteAllText($tmp, (ConvertTo-Json @{ tools = $rows } -Depth 4), (New-Object System.Text.UTF8Encoding($false)))
+        Move-Item -LiteralPath $tmp -Destination $script:KeptToolsFile -Force
+    } catch { Write-Host "無法記錄執行中的工具：$($_.Exception.Message)" -ForegroundColor Yellow }
+}
+
+# 仍在執行、而且確定是同一個行程（pid＋啟動時間＋health 回報的 id）的工具
+function Get-KeptTools {
+    if (-not (Test-Path -LiteralPath $script:KeptToolsFile -PathType Leaf)) { return }
+    try { $rows = @((Read-JsonFile $script:KeptToolsFile).tools) } catch { return }
+    foreach ($r in $rows) {
+        if (-not $r -or [string]$r.id -cnotmatch '^[a-z0-9]+(-[a-z0-9]+)*$' -or [int]$r.port -lt 1) { continue }
+        try {
+            $p = [System.Diagnostics.Process]::GetProcessById([int]$r.pid)
+            if ([string]$p.StartTime.ToUniversalTime().Ticks -cne [string]$r.started) { continue }
+        } catch { continue }
+        $h = Invoke-ToolHttp "http://127.0.0.1:$($r.port)/api/health" 'GET' 1000
+        if (-not $h -or -not $h.ok -or [string]$h.id -cne [string]$r.id) { continue }
+        [pscustomobject]@{ Id = [string]$r.id; Proc = $p; Port = [int]$r.port; Origin = [string]$r.origin; OutFile = [string]$r.outFile; ErrFile = [string]$r.errFile }
+    }
+}
 $script:ToolStarting = @{}   # 啟動中（等 READY）的工具 id，避免重複啟動
 
 # 查系統的 TCP 監聽表判斷 port 是否有人在聽（一次查詢、快取 0.5 秒）。
@@ -114,11 +149,12 @@ function Test-VenvUsable([string]$VenvDir) {
 $script:SettingsFile = Join-Path $script:DataDir 'settings.json'
 
 function Get-HubSettings {
-    $o = [ordered]@{ pythonPath = '' }
+    $o = [ordered]@{ pythonPath = ''; keepTools = $false }
     if (Test-Path -LiteralPath $script:SettingsFile) {
         try {
             $j = Read-JsonFile $script:SettingsFile
             if ($j.pythonPath) { $o.pythonPath = [string]$j.pythonPath }
+            if ($j.keepTools -is [bool]) { $o.keepTools = $j.keepTools }
         } catch { }
     }
     return [pscustomobject]$o
@@ -248,8 +284,12 @@ function Get-ToolStatus($t) {
         $e = $script:ToolProcs[$t.Id]
         $alive = $true
         try { $e.Proc.Refresh(); $alive = -not $e.Proc.HasExited } catch { $alive = $false }
-        if (-not $alive) { $script:ToolProcs.Remove($t.Id); return $null }
-        return [pscustomobject]@{ port = $e.Port; url = $e.Url; pid = [int]$e.Proc.Id; managed = $true }
+        if (-not $alive) {
+            $script:ToolProcs.Remove($t.Id)
+            if ($e.Keep) { Save-KeptTools }
+            return $null
+        }
+        return [pscustomobject]@{ port = $e.Port; url = $e.Url; pid = [int]$e.Proc.Id; managed = $true; keep = [bool]($e.Keep -and (Get-HubSettings).keepTools) }
     }
     if ($t.Installed -and $t.Manifest.web) {
         $dp = [int]$t.Manifest.web.defaultPort
@@ -302,6 +342,8 @@ function Start-ToolBegin([string]$Id) {
     # port 由工具自己找（預設 port 往上 +20，再不行請系統配），實際 port 從 READY 行讀回來。
     # 不能由 Hub 先探測再指定：被 Windows 保留的 port 沒有人在聽，探測會誤判成「空的」。
     $hubOrigin = "http://127.0.0.1:$Port"
+    # 不帶 -ParentPid 的工具不會跟著 Hub 結束
+    $keep = [bool](Get-HubSettings).keepTools
 
     $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
     $outFile = Join-Path $script:DataDir "jobs\$Id-$stamp.out"
@@ -311,20 +353,23 @@ function Start-ToolBegin([string]$Id) {
     switch ($kind) {
         'powershell' {
             $exe = 'powershell.exe'
-            $argList = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ('"{0}"' -f $entry), '-ParentPid', $PID, '-HubOrigin', $hubOrigin)
+            $argList = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ('"{0}"' -f $entry), '-HubOrigin', $hubOrigin)
+            if (-not $keep) { $argList += @('-ParentPid', $PID) }
         }
         'python' {
             $exe = Resolve-PythonExe $t.Dir
             if (-not $exe) { throw @{ code = 'ENV_MISSING'; message = '找不到 Python（建議在工具資料夾建立 .venv）' } }
             # Start-Process joins ArgumentList into one command line.
-            $argList = @(('"{0}"' -f $entry), '--parent-pid', $PID, '--hub-origin', $hubOrigin)
+            $argList = @(('"{0}"' -f $entry), '--hub-origin', $hubOrigin)
+            if (-not $keep) { $argList += @('--parent-pid', $PID) }
             # py 啟動器要顯式加 -3：無 BOM 腳本的 shebang「#!/usr/bin/env python3」會讓
             # py.exe 改沿 PATH 找 python3，撞到 Microsoft Store 佔位別名（exit 9009）。
             if ((Split-Path -Leaf $exe) -imatch '^py\d*\.exe$') { $argList = @('-3') + $argList }
         }
         'exe' {
             $exe = $entry
-            $argList = @('--parent-pid', $PID, '--hub-origin', $hubOrigin)
+            $argList = @('--hub-origin', $hubOrigin)
+            if (-not $keep) { $argList += @('--parent-pid', $PID) }
         }
         default { throw @{ code = 'ENV_MISSING'; message = "不支援的 runtime：$kind" } }
     }
@@ -348,7 +393,7 @@ function Start-ToolBegin([string]$Id) {
 
     # 等 READY 行（寫入 logfile）；工具啟動通常 <5 秒，給 30 秒上限
     $script:ToolStarting[$Id] = $true
-    return @{ Done = $false; Id = $Id; Proc = $toolProc; OutFile = $outFile; ErrFile = $errFile; Deadline = (Get-Date).AddSeconds(30) }
+    return @{ Done = $false; Id = $Id; Proc = $toolProc; OutFile = $outFile; ErrFile = $errFile; Deadline = (Get-Date).AddSeconds(30); Keep = $keep; Origin = $hubOrigin }
 }
 
 # 檢查一次啟動狀態：完成回傳結果物件、失敗 throw、還在等回傳 $null
@@ -367,7 +412,8 @@ function Step-ToolStart($St) {
             if ($txt -match 'READY http://127\.0\.0\.1:(\d+)') {
                 $readyPort = [int]$matches[1]
                 $url = "http://127.0.0.1:$readyPort"
-                $script:ToolProcs[$Id] = @{ Proc = $toolProc; Port = $readyPort; Url = $url; OutFile = $outFile; ErrFile = $errFile; StartedAt = (Get-Date) }
+                $script:ToolProcs[$Id] = @{ Proc = $toolProc; Port = $readyPort; Url = $url; OutFile = $outFile; ErrFile = $errFile; StartedAt = (Get-Date); Keep = $St.Keep; Origin = $St.Origin }
+                if ($St.Keep) { Save-KeptTools }
                 $script:ToolStarting.Remove($Id)
                 return [pscustomobject]@{ port = $readyPort; url = $url; pid = [int]$toolProc.Id; managed = $true }
             }
@@ -456,6 +502,7 @@ function Step-ToolStop($St) {
     if (-not $gone -and (Get-Date) -lt $St.Deadline) { return $null }
     if (-not $gone) { & taskkill.exe /T /F /PID $e.Proc.Id 2>&1 | Out-Null }
     $script:ToolProcs.Remove($St.Id)
+    if ($e.Keep) { Save-KeptTools }
     return [pscustomobject]@{ stopped = $true; clean = $gone }
 }
 
@@ -1306,7 +1353,7 @@ function Route-Request($req, $ctx) {
                     ok = $true; id = [string]$script:HubManifest.id; version = [string]$script:HubManifest.version
                     pid = $PID; port = $Port; uptimeSec = [int]((Get-Date) - $script:StartedAt).TotalSeconds
                     # 介面用來判斷伺服器是不是新程式（介面檔更新後、伺服器沒重開時提示）
-                    features = @('cleanup', 'hub-update-status', 'update-progress', 'kit-demo')
+                    features = @('cleanup', 'hub-update-status', 'update-progress', 'kit-demo', 'keep-tools')
                     uiKit = Get-UiKitVersion (Join-Path $script:KitDir 'ui-kit.css')
                     runFrom = $script:HubRunFrom
                     updateStorage = if ($script:ToolUpdateStore -eq $script:HubLibraryStore) { 'local' } else { 'portable' }
@@ -1396,7 +1443,7 @@ function Route-Request($req, $ctx) {
             $b = Read-JsonBody $req
             if ($b.confirm -isnot [bool] -or -not $b.confirm) { throw @{ code = 'BAD_REQUEST'; message = '請先確認重設。' } }
             Save-ToolLibrary ([pscustomobject]@{ imports = @(); links = @(); hidden = @() })
-            Save-HubSettings ([pscustomobject]@{ pythonPath = '' })
+            Save-HubSettings ([pscustomobject]@{ pythonPath = ''; keepTools = $false })
             $script:ToolUpdateOffers.Clear()
             $script:RuntimeDetailCache.Clear()
             Send-JsonRaw $ctx @{ ok = $true }
@@ -1635,6 +1682,10 @@ function Route-Request($req, $ctx) {
                 }
                 $cur.pythonPath = $pp
             }
+            if ($null -ne $b.keepTools) {
+                if ($b.keepTools -isnot [bool]) { throw @{ code = 'BAD_ARGS'; message = 'keepTools 只能是 true 或 false' } }
+                $cur.keepTools = $b.keepTools
+            }
             Save-HubSettings $cur
             Send-JsonRaw $ctx ([pscustomobject]@{ ok = $true; settings = $cur })
             return
@@ -1685,11 +1736,16 @@ function Handle-Client($hctx) {
 }
 
 
+# 上次留著執行的工具只允許當時的 Hub 網址嵌入，所以先試同一個 port（8700 被 Windows 保留時每次都會換 port）
+$keptTools = @(Get-KeptTools)
+$keptPort = 0
+foreach ($k in $keptTools) { if ($k.Origin -match '^http://127\.0\.0\.1:(\d+)$') { $keptPort = [int]$Matches[1]; break } }
+
 # ---------------- 單實例偵測 ----------------
 # 同機重複啟動時不默默開第二個 Hub：先看範圍內是否已有 Hub 在聽（用 /api/health 認 id，
 # 不受 Windows 保留 port 影響），有就開瀏覽器連舊實例並結束。-Force 跳過（除錯用）。
 if (-not $Force) {
-    $scanPorts = if ($script:PortExplicit) { @($Port) } else { @($Port..($Port + 20)) }
+    $scanPorts = if ($script:PortExplicit) { @($Port) } else { @(@($keptPort) + @($Port..($Port + 20)) | Where-Object { $_ -gt 0 } | Select-Object -Unique) }
     foreach ($sp in $scanPorts) {
         if (Test-PortFree $sp) { continue }
         $hb = Invoke-ToolHttp "http://127.0.0.1:$sp/api/health" 'GET' 400
@@ -1712,7 +1768,7 @@ $lastErr = $null
 $portDenied = 0; $portInUse = 0
 # 明確指定 -Port 時只試那一個；否則從預設 port 往上找（最多 +20），都不行就請系統配一個空的 port。
 # 0 代表「向系統要一個」：HttpListener 不能直接綁 0，先用 TcpListener 問到 port 再交給 HttpListener。
-$tryPorts = if ($script:PortExplicit) { @($Port) } else { @($Port..($Port + 20)) + @(0, 0, 0) }
+$tryPorts = if ($script:PortExplicit) { @($Port) } else { @(@($keptPort) + @($Port..($Port + 20)) | Where-Object { $_ -gt 0 } | Select-Object -Unique) + @(0, 0, 0) }
 foreach ($p in $tryPorts) {
     if ($p -eq 0) {
         try {
@@ -1740,6 +1796,12 @@ if (-not $listener) {
     if ($script:PortExplicit) { Write-Host '不指定 -Port 時會自動找可用的 port。' -ForegroundColor Gray }
     exit 5
 }
+foreach ($k in $keptTools) {
+    $script:ToolProcs[$k.Id] = @{ Proc = $k.Proc; Port = $k.Port; Url = "http://127.0.0.1:$($k.Port)"; OutFile = $k.OutFile; ErrFile = $k.ErrFile
+        StartedAt = $k.Proc.StartTime; Keep = $true; Origin = $k.Origin }
+    Write-Host "接回仍在執行的工具：$($k.Id)（port $($k.Port)）" -ForegroundColor Gray
+    if ($k.Origin -cne "http://127.0.0.1:$Port") { Write-Host "  Hub 的網址和當時不同，$($k.Id) 要停止再啟動一次，畫面才能嵌在 Hub 裡。" -ForegroundColor Yellow }
+}
 [Console]::Out.WriteLine("READY http://127.0.0.1:$Port")
 [Console]::Out.Flush()
 
@@ -1750,7 +1812,8 @@ Write-Host ' 只綁定本機 127.0.0.1；停止請按 Ctrl+C 或關閉此視窗'
 Write-Host '===============================================' -ForegroundColor Cyan
 if ($OpenBrowser) { Start-Process $url }
 
-# 離開前收掉 Hub spawn 的工具服務（工具另有 -ParentPid 自主退出，這裡雙保險）
+# 離開前收掉 Hub spawn 的工具服務（工具另有 -ParentPid 自主退出，這裡雙保險）；
+# 設定「關閉 Hub 後工具繼續執行」時留著不動
 $pendingCtx = $null
 try {
     while (-not $script:Shutdown) {
@@ -1768,7 +1831,9 @@ try {
     Stop-FolderPicker
     foreach ($p in @($script:Pending)) { try { $p.H.Response.Abort() } catch { } }
     try { $listener.Stop(); $listener.Close() } catch { }
+    $keepOnExit = [bool](Get-HubSettings).keepTools
     foreach ($id in @($script:ToolProcs.Keys)) {
+        if ($keepOnExit -and $script:ToolProcs[$id].Keep) { continue }
         try { & taskkill.exe /T /F /PID $script:ToolProcs[$id].Proc.Id 2>&1 | Out-Null } catch {}
     }
     Write-Host '已停止監聽。'

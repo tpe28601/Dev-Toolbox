@@ -39,7 +39,7 @@
         <a class="tb-nav__item" href="?page=kit" id="navKit" title="元件範例"><i data-tb-icon="palette" data-anim="pop"></i><span class="tb-nav__label">元件範例</span></a>
         <a class="tb-nav__item" href="#" id="navTheme" title="切換深淺色"><i data-tb-icon="monitor"></i><span class="tb-nav__label">主題</span></a>
         <a class="tb-nav__item" href="?page=settings" id="navSettings" title="設定"><i data-tb-icon="settings" data-anim="spin"></i><span class="tb-nav__label">設定</span></a>
-        <button class="tb-nav__item hub-nav--danger" id="navShutdown" type="button" title="關閉 Hub（由 Hub 啟動的工具也會停止）"><i data-hub-icon="power" data-anim="pulse"></i><span class="tb-nav__label">關閉 HUB</span></button>
+        <button class="tb-nav__item hub-nav--danger" id="navShutdown" type="button" title="關閉 Hub"><i data-hub-icon="power" data-anim="pulse"></i><span class="tb-nav__label">關閉 HUB</span></button>
       </div>
       <div class="tb-side__foot hub-side-foot">
         <button class="hub-foot-icon" id="hubInfoIcon" type="button" title="Hub 只綁本機（127.0.0.1）" aria-label="複製 Hub 網址"><i data-hub-icon="wifi" data-anim="pop"></i></button>
@@ -272,6 +272,13 @@
             <section class="tb-settings__panel" data-set-panel="advanced" hidden>
             <div class="tb-card hub-advanced">
               <h3 class="tb-section-title"><i data-tb-icon="triangle-alert"></i>進階</h3>
+              <div class="hub-advanced__row">
+                <div>
+                  <div class="tb-choice__title" id="keepToolsTitle">關閉 Hub 後工具繼續執行</div>
+                  <div class="tb-muted tb-small" id="keepToolsHint">打開後，從 Hub 啟動的工具不會跟著 Hub 關閉；下次開 Hub 會自動接回來。下次啟動工具時生效，執行中的工具要先停止再啟動。</div>
+                </div>
+                <label class="tb-switch"><input type="checkbox" id="keepTools" aria-labelledby="keepToolsTitle" aria-describedby="keepToolsHint" disabled></label>
+              </div>
               <div class="hub-advanced__row">
                 <div>
                   <div class="tb-choice__title">重設 Hub 設定</div>

@@ -1,5 +1,5 @@
 param(
-    [ValidateSet('all', 'dev-toolbox', 'agents-cfg-manager', 'build-runner', 'code-flow', 'git-ref-manager', 'hlk-viewer', 'key-manager', 'script-editor')]
+    [ValidateSet('all', 'dev-toolbox', 'agents-cfg-manager', 'build-runner', 'code-flow', 'git-ref-manager', 'hlk-viewer', 'key-manager', 'kvm-scope', 'script-editor', 'swb-list')]
     [string]$Package = 'all',
     [string]$Ref = 'HEAD',
     [string]$OutputDir = (Join-Path $PSScriptRoot 'dist\updates'),
@@ -11,6 +11,8 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+# tool.json is UTF-8. Without this, git output is decoded with the console code page (Big5 on zh-TW Windows).
+[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
 . (Join-Path $PSScriptRoot 'hub\Tool-Updates.ps1')
 if (-not (ConvertTo-ToolVersion $MinHub)) { throw 'MinHub must be a version in X.Y.Z format' }
 if ($WorkingTree -and $Ref -ne 'HEAD') { throw 'WorkingTree cannot be combined with a tag or commit.' }
@@ -33,7 +35,8 @@ $packages = [ordered]@{
         python = $true
         # Explicit paths only: the old Bios-Automation.zip, tests and __pycache__ stay out of the package.
         files = @('Run-CLI.bat', 'Run-MCP.bat', 'Run-Service.bat', 'Run-Soak.bat', 'Run-Web.bat', 'find-python.bat',
-            'mcp_server.py', 'standalone_update.py', 'VENDOR-LICENSES.md', 'kvm_scope', 'docs/mcp-setup.md',
+            'mcp_server.py', 'standalone_update.py', 'VENDOR-LICENSES.md', 'kvm_scope', 'knowledge', 'skills',
+            'docs/mcp-setup.md', 'docs/ch9329-baud.md', 'tools/ch9329_baud.py', 'tools/setup_ocr.py',
             'tools/soak_loopback.py', 'tools/video_probe.py', 'ui', 'vendor')
     }
     'build-runner' = @{
@@ -92,7 +95,10 @@ function Add-PythonRuntime([string]$Destination, [string]$Id) {
         if (-not (Test-Path -LiteralPath $dir -PathType Container)) { throw "PythonHome is missing $name." }
         $target = Join-Path $runtime $name
         [void][IO.Directory]::CreateDirectory($target)
-        & robocopy.exe $dir $target /E /XJ /XD site-packages __pycache__ test tests idlelib ensurepip /XF '*.pyc' /NFL /NDL /NJH /NJS /NP | Out-Null
+        $skip = @('site-packages', '__pycache__', 'test', 'tests', 'idlelib')
+        # KVM Scope creates its OCR environment with venv, which needs ensurepip.
+        if ($Id -ne 'kvm-scope') { $skip += 'ensurepip' }
+        & robocopy.exe $dir $target /E /XJ /XD @skip /XF '*.pyc' /NFL /NDL /NJH /NJS /NP | Out-Null
         if ($LASTEXITCODE -ge 8) { throw "Could not copy Python $name." }
     }
     $python = Join-Path $runtime 'python.exe'

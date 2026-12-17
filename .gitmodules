@@ -19,3 +19,6 @@
 [submodule "tools/Code-Flow"]
 	path = tools/Code-Flow
 	url = https://github.com/tpe28601/code-flow.git
+[submodule "tools/KVM-Scope"]
+	path = tools/KVM-Scope
+	url = https://github.com/tpe28601/kvm-scope.git

@@ -68,7 +68,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\Pack-Updates.ps1 -PythonHo
 
 只打包單一工具時，加上 `-Package build-runner`。要從指定 tag 重建時，再加上 `-Ref v0.5.1`，版號請換成該工具已建立的 tag。工具套件預設支援 Hub 0.4.0 以上，需要更高版本時加上 `-MinHub X.Y.Z`。每個 ZIP 的收錄路徑列在 `Pack-Updates.ps1` 的 `$packages`。
 
-`-PythonHome` 需要完整的 Windows CPython 3.11 以上（含 Tcl/Tk）。Build Runner、HLK Viewer、Key Manager 和 Script Editor 的 ZIP 會附帶 Python。Key Manager 的 `-Wheelhouse` 需放入與該 Python 版本及架構相容的 `.whl`，包含 `pyproject.toml` 宣告的依賴與間接依賴。打包從本機 Wheelhouse 安裝，執行端不用裝 Python 或執行 pip。只打包 Hub、Agents Cfg Manager 或 Git Ref Manager 時，不必提供這兩個參數。
+`-PythonHome` 需要完整的 Windows CPython 3.11 以上（含 Tcl/Tk）。Build Runner、Code Flow、KVM Scope、HLK Viewer、Key Manager 和 Script Editor 的 ZIP 會附帶 Python。Key Manager 的 `-Wheelhouse` 需放入與該 Python 版本及架構相容的 `.whl`，包含 `pyproject.toml` 宣告的依賴與間接依賴。打包從本機 Wheelhouse 安裝，執行端不用裝 Python 或執行 pip。只打包 Hub、Agents Cfg Manager 或 Git Ref Manager 時，不必提供這兩個參數。
 
 `-WorkingTree` 可從目前工作目錄製作本機試用包。公開發版請使用已提交的版本，並以各 repo 的新版 tag 分開打包。
 

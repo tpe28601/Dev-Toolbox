@@ -4,7 +4,11 @@
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-18
+
 ### 新增
+- KVM Scope 加入官方工具清單，可在 Hub 安裝、啟動與更新。
+- 設定 › 進階 新增「關閉 Hub 後工具繼續執行」（預設關閉）：打開後從 Hub 啟動的工具不會跟著 Hub 關閉，下次開 Hub 會用同一個網址並自動接回來。關閉 Hub 的確認框會列出哪些工具會停止、哪些會繼續執行。
 - Hub 0.6.0 介面改版（ui-kit 4.0）：
   - 預設風格改成「液態玻璃・輕量」；設定 → 外觀用 12 張風格預覽卡挑選（含深色專業、柔光、極光、粗框、終端機、紙本、霓虹、色塊），
     選「經典」時才顯示 0.5.x 的 17 種配色。風格會同步到嵌入的工具；ui-kit 3.x 的工具改收最接近的舊配色。
@@ -18,7 +22,7 @@
   - 「深色專業」風格有底部狀態列。
   - 液態玻璃（完整版）照 0.5.x 的液態玻璃重調：面板更透、只有側欄／對話框／選單做 7px 模糊加 SVG 折射（卡片不模糊）、左上鏡面高光與邊緣色散、膠囊形選取項與滑過的流動高光；修正設定頁左側選單在液態玻璃下變成一塊亮藍底。
   - Hub 另外提供 `/tb-kit.js`、`/tb-dirpicker.js` 與 `/kit-demo/`（只允許 Hub 自己嵌入）；Hub 更新套件一併打包這些檔案。
-- ui-kit 4.0.0（尚未同步到各工具）：
+- ui-kit 4.0（Git Ref Manager、Build Runner、Code Flow、KVM Scope 已改用）：
   - 風格軸 `data-style`：lite（液態玻璃・輕量，獨立開啟的預設）、liquid、flat、pro、soft、aurora、brutal、term、paper、neon、tonal，另有 classic 保留 3.x 外觀；`TbTheme.setStyle()`，Hub 可用網址參數 `style=` 或 postMessage 傳入。嵌在 Hub 時沒收到 style 就維持 classic，舊版 Hub 的 tool-theme.css 照常運作。
   - 新檔 `tb-kit.js`：`tbDialog`／`tbConfirm`／`tbAlert`／`tbPrompt`（取代原生 confirm、alert、prompt）、`tbToast`、`tbTabs`、`tbLogView`、`tbJob`、`tbContext`、`tbMenu`、`tbResize`、`tbDrop`、`tbSortable`、`tbChips`、`tbSplit`、`tbSubnav`，以及 `[data-tb-copy]` 複製按鈕。
   - 新樣式：頁首 `tb-appbar`＋情境選單 `tb-context`、設定頁 `tb-settings`、時間線、指標、欄位／值、骨架與轉圈、步驟精靈、檔案清單、差異檢視、commit 列、篩選工具列、執行中標籤。
@@ -30,6 +34,10 @@
   - 嵌在 Hub 時（4.0 風格）工具的底改成透明，Hub 的背景直接透進來，看起來是同一片；Hub 的 iframe 也改透明，液態玻璃下工具外框不再多鋪一層底。
   - `tbResize`／`tbSplit` 在還沒顯示的分頁裡初始化時，不會再把面板夾成最小寬度。
   - `tb-icons.js` 再補 19 個圖示（activity、cpu、keyboard、pencil、server、sparkles 等）。
+
+### 修正
+- 有工具在執行時，Hub 開著就一直吃 GPU：綠色狀態點的呼吸動畫會讓整頁以螢幕更新率不停重畫，改成靜態光暈；工作中的閃爍燈號改成一秒只重畫兩三次（ui-kit 4.0.1）。
+- `Pack-Updates.ps1` 在繁體中文 Windows 上打包 Git Ref Manager、Build Runner 會失敗（tool.json 被當成 Big5 解讀）。
 
 ## [0.5.7] - 2026-12-10
 

@@ -184,6 +184,7 @@
 .hub-advanced { margin-top: var(--tb-space-4); }
 .hub-advanced__row { display: flex; align-items: center; justify-content: space-between; gap: var(--tb-space-4); flex-wrap: wrap; }
 .hub-advanced__row > div { flex: 1 1 320px; min-width: 0; }
+.hub-advanced__row + .hub-advanced__row { margin-top: var(--tb-space-3); padding-top: var(--tb-space-3); border-top: 1px solid var(--tb-border); }
 
 /* ============ 自訂圖示、首頁連結卡、圖示挑選器 ============ */
 .hub-custom-icon { display: block; flex: none; object-fit: contain; border-radius: 4px; }
@@ -236,10 +237,9 @@
 
 /* ----- 微動態（150–300ms；系統「減少動態」時 ui-kit 會全部關掉） ----- */
 @keyframes hub-pulse { 50% { transform: scale(1.18); } }
-@keyframes hub-breathe { 0%, 100% { box-shadow: 0 0 0 3px var(--tb-ok-soft); } 50% { box-shadow: 0 0 0 5px color-mix(in srgb, var(--tb-ok) 10%, transparent); } }
 @keyframes hub-menu-in { from { opacity: 0; transform: translateY(-4px) scale(.98); } }
 :is(.tb-btn, .tb-nav__item):hover > .tb-icon[data-anim="pulse"] { animation: hub-pulse .3s ease; }
-.tb-dot.tb-dot--ok:not(.hub-dot--external) { animation: hub-breathe 2.4s ease-in-out infinite; }
+/* 「執行中」的綠點只用靜態光暈：一直動的動畫會讓整頁以螢幕更新率不停重畫，開著就吃 GPU */
 .tb-card__icon, .hub-library-icon { transition: transform .18s ease; }
 .tb-card--interactive:hover .tb-card__icon, .hub-library-row:hover .hub-library-icon { transform: translateY(-1px) scale(1.06); }
 .hub-library-row:hover .hub-library-icon > .tb-icon[data-anim="pop"],

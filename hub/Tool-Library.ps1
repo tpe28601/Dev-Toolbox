@@ -5,6 +5,7 @@
     'git-ref-manager' = 'Git Ref Manager'
     'hlk-viewer' = 'HLK Viewer'
     'key-manager' = 'Key Manager'
+    'kvm-scope' = 'KVM Scope'
     'script-editor' = 'Script Editor'
 }
 

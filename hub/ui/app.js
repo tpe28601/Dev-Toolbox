@@ -24,7 +24,7 @@ const els = {
 const TOOL_ICONS = {
   'git-ref-manager': 'git-branch', 'agents-cfg-manager': 'package', 'key-manager': 'key',
   'build-runner': 'terminal', 'code-flow': 'git-branch', 'hlk-viewer': 'file-text', 'script-editor': 'file-code',
-  'token-meter': 'gauge'
+  'token-meter': 'gauge', 'kvm-scope': 'monitor'
 };
 const ACCENT_NAMES = { blue: '藍', green: '綠', violet: '紫', orange: '橘', rose: '玫瑰' };
 const BG_NAMES = { graphite: '石墨', warm: '暖灰', nord: '冷灰藍', contrast: '高對比', black: '純黑', plain: '經典',
@@ -836,7 +836,15 @@ async function refresh() {
 
 async function shutdownHub() {
   if (els.dashShutdown.disabled) return;
-  const ok = await confirmDialog('關閉 HUB', '確定要關閉 Dev-Toolbox Hub？由 Hub 啟動的工具也會停止，進行中的工作會被中斷。', { label: '關閉 HUB', tone: 'warn' });
+  let status = null;
+  try { status = await apiGet('/api/tools'); } catch { /* 查不到就用一般的說明 */ }
+  const own = ((status && status.tools) || state.tools).filter((t) => t.running && t.running.managed);
+  const stays = own.filter((t) => t.running.keep).map((t) => t.name);
+  const stops = own.filter((t) => !t.running.keep).map((t) => t.name);
+  const details = ['確定要關閉 Dev-Toolbox Hub？',
+    stops.length ? `會一起停止：${stops.join('、')}。進行中的工作會被中斷。` : '',
+    stays.length ? `會繼續執行：${stays.join('、')}。` : ''].filter(Boolean).join('\n\n');
+  const ok = await confirmDialog('關閉 HUB', details, { label: '關閉 HUB', tone: 'warn' });
   if (!ok) return;
   els.dashShutdown.disabled = true;
   try {
@@ -1051,7 +1059,7 @@ async function applyUpdate(tool) {
   const details = [
     `${name} v${version} → v${update.version}`,
     packageDetails(update),
-    isHub ? 'Hub 會重新啟動，由 Hub 啟動的工具也會停止。'
+    isHub ? `Hub 會重新啟動${state.settings?.keepTools ? '' : '，由 Hub 啟動的工具也會停止'}。`
       : running ? '工具會重新啟動，進行中的工作會被中斷。' : '',
   ].filter(Boolean).join('\n\n');
   if (!await confirmDialog('下載並安裝更新', details, { label: '下載並安裝', icon: 'download', notes: update.notes,
@@ -1326,6 +1334,7 @@ async function loadPython() {
   try {
     const [s, p] = await Promise.all([apiGet('/api/settings'), apiGet('/api/python')]);
     state.settings = s.settings || { pythonPath: '' };
+    renderKeepTools();
     els.pyPath.value = state.settings.pythonPath || '';
     setPyMode(state.settings.pythonPath ? 'manual' : 'auto');
     els.pySaved.textContent = state.settings.pythonPath ? '目前：使用指定路徑' : '目前：自動偵測';
@@ -1340,6 +1349,29 @@ function setPyResult(kind, text) {
   els.pyResult.textContent = text;
   els.pyResult.className = `tb-field__hint${kind ? ` hub-py-result--${kind}` : ''}`;
 }
+
+// ---------- 進階：關閉 Hub 後工具繼續執行 ----------
+function renderKeepTools() {
+  const supported = !!(state.hub && Array.isArray(state.hub.features) && state.hub.features.includes('keep-tools'));
+  $('keepTools').checked = state.settings?.keepTools === true;
+  $('keepTools').disabled = !supported;
+  $('keepTools').title = supported ? '' : RESTART_MSG;
+}
+
+$('keepTools').addEventListener('change', async (ev) => {
+  const on = ev.target.checked;
+  ev.target.disabled = true;
+  try {
+    state.settings = (await apiPost('/api/settings', { keepTools: on })).settings;
+    const running = state.tools.some((t) => t.running && t.running.managed);
+    toast('ok', (on ? '關閉 Hub 後，工具會繼續執行' : '關閉 Hub 時，工具會一起停止')
+      + (on && running ? '。執行中的工具要先停止再啟動才會生效。' : ''));
+  } catch (err) {
+    toast('danger', `儲存失敗：${err.message}`, 7000);
+  } finally {
+    renderKeepTools();
+  }
+});
 
 async function checkPython() {
   const p = els.pyPath.value.trim();
@@ -1793,6 +1825,7 @@ function syncHubFeatures(h) {
   const have = Array.isArray(h && h.features) ? h.features : [];
   const missing = UI_FEATURES.filter((f) => !have.includes(f));
   $('hubRestartNote').classList.toggle('tb-hidden', !missing.length);
+  renderKeepTools();
 }
 
 async function installTool(t) {
