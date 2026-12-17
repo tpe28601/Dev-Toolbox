@@ -28,12 +28,12 @@ $packages = [ordered]@{
         files = @('Agents-Cfg-Manager.ps1', 'Agents-Cfg-Manager-Web.ps1', 'CfgCore.ps1', 'cli-kit.ps1',
             'Run-Agents-Cfg-Manager.bat', 'Run-Agents-Cfg-Manager-Web.bat', 'ui')
     }
-    'bios-automation' = @{
-        dir = 'tools/Bios-Automation'
+    'kvm-scope' = @{
+        dir = 'tools/KVM-Scope'
         python = $true
         # Explicit paths only: the old Bios-Automation.zip, tests and __pycache__ stay out of the package.
         files = @('Run-CLI.bat', 'Run-MCP.bat', 'Run-Service.bat', 'Run-Soak.bat', 'Run-Web.bat', 'find-python.bat',
-            'mcp_server.py', 'standalone_update.py', 'VENDOR-LICENSES.md', 'bios_automation', 'docs/mcp-setup.md',
+            'mcp_server.py', 'standalone_update.py', 'VENDOR-LICENSES.md', 'kvm_scope', 'docs/mcp-setup.md',
             'tools/soak_loopback.py', 'tools/video_probe.py', 'ui', 'vendor')
     }
     'build-runner' = @{
