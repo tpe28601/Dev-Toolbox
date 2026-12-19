@@ -492,8 +492,6 @@ manager.stop(meta["session_id"])
     await page.waitForTimeout(600)
     await shot(page, 'kvm-scope/ocr-1.png')
     await page.keyboard.press('Escape')
-    // 0.7.0 讀到紀錄結尾時會誤顯示「讀取失敗」（沒有新內容的回應少了 lines），這裡先擋掉後續輪詢
-    await page.route(/\/api\/log\/tail\?.*cursor=/, () => {})
     await go('records')
     await page.selectOption('#log-session', { index: 1 }).catch(() => page.selectOption('#log-session', { index: 0 }))
     await page.fill('#log-pattern', 'Loading driver')
