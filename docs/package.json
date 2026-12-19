@@ -1,0 +1,18 @@
+{
+  "name": "dev-toolbox-docs",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "versions": "node scripts/gen-versions.mjs",
+    "check": "node scripts/check-docs.mjs",
+    "docs:dev": "npm run versions && vitepress dev .",
+    "docs:build": "npm run versions && npm run check && vitepress build .",
+    "shots": "node scripts/shots.mjs",
+    "docs:preview": "vitepress preview ."
+  },
+  "devDependencies": {
+    "playwright-core": "^1.66.1",
+    "vitepress": "^1.6.4",
+    "vue": "^3.5.48"
+  }
+}

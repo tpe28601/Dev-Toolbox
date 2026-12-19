@@ -15,8 +15,14 @@ dist/
 build/
 *.exe
 
-# Agent 規劃／會議草稿（本機文件，不進 repo）
-/docs/
+# Agent 規劃／會議草稿（本機文件，不進 repo）；docs/ 其餘是文件網站
+/docs/superpowers/
+
+# 文件網站的相依套件與產生檔
+/docs/node_modules/
+/docs/.vitepress/cache/
+/docs/.vitepress/dist/
+/docs/_generated/
 
 # 公司或個人專用的 gitleaks 規則（內含關鍵字，不能進 repo）
 .gitleaks.local.toml
