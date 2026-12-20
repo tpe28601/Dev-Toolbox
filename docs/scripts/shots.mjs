@@ -339,19 +339,41 @@ const recipes = {
 
   async 'hlk-viewer'() {
     const url = await powershell(tool('HLK-Viewer', 'HLK-Web.ps1'), 18780)
-    run('python', [tool('HLK-Viewer', 'tests/make_fixture.py'), join(src, 'SamplePlatform.hlkx')])
+    const hlkx = join(src, 'SamplePlatform.hlkx')
+    run('python', [tool('HLK-Viewer', 'tests/make_fixture.py'), hlkx])
     const page = await open(url)
-    await page.fill('#path-input', join(src, 'SamplePlatform.hlkx'))
-    await page.click('#btn-open')
-    await page.waitForFunction(() => document.querySelectorAll('#tbody tr').length > 0)
-    await page.evaluate(() => { const box = document.querySelector('#outdir-input'); if (box) box.value = 'C:\\HLK-Logs' })
+    const clearToasts = () => page.evaluate(() => document.querySelectorAll('.tb-toast').forEach((t) => t.remove()))
+    // 結果檔：開檔後預設選第一個 FAIL，右邊是細節和 Log 清單
+    await page.fill('#pathIn', hlkx)
+    await page.click('#pathOpen')
+    await page.waitForSelector('#v-results:not([hidden])')
+    await page.waitForFunction(() => document.querySelectorAll('#resBody tr[data-i]').length > 0)
+    await clearToasts()
     await shot(page, 'hlk-viewer/results-1.png')
-    await page.locator('#tbody tr button').first().click()
-    await page.waitForFunction(() => document.querySelectorAll('#rm-tbody tr').length > 0)
-    await page.locator('#rm-tbody button').first().click()
-    await page.waitForSelector('#rm-frame', { state: 'visible' })
+    // 預覽 Te.wtl
+    await page.click('#dPreview')
+    await page.waitForSelector('#pvDlg[open]')
     await page.waitForTimeout(1500)
     await shot(page, 'hlk-viewer/log-1.png')
+    await page.keyboard.press('Escape')
+    // 勾兩個測試項 → 匯出對話框
+    await page.locator('#resBody [data-ck]').nth(0).check()
+    await page.locator('#resBody [data-ck]').nth(2).check()
+    await page.click('#selExport')
+    await page.waitForSelector('#exDlg[open]')
+    await page.fill('#exDir', 'C:\\HLK-Logs')
+    await page.waitForTimeout(300)
+    await shot(page, 'hlk-viewer/export-1.png')
+    await page.keyboard.press('Escape')
+    // .hlkp 專案檔：錯誤分頁
+    await page.evaluate((p) => fetch('/api/open', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Toolbox-Request': '1' }, body: JSON.stringify({ path: p }) }), join(src, 'sample.hlkp'))
+    await page.waitForTimeout(1000)
+    await page.reload()
+    await page.waitForSelector('#v-project:not([hidden])')
+    await page.click('[data-tab="pv-errors"]')
+    await page.waitForTimeout(300)
+    await clearToasts()
+    await shot(page, 'hlk-viewer/project-1.png')
   },
 
   async 'script-editor'() {
