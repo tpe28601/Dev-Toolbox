@@ -423,20 +423,36 @@ const recipes = {
     git(stage, 'config', '--global', 'commit.gpgsign', 'true')
     git(stage, 'config', '--global', 'tag.gpgsign', 'true')
     git(stage, 'config', '--global', 'gpg.program', 'C:/Program Files/Git/usr/bin/gpg.exe')
-    mkdirSync(join(src, 'work'), { recursive: true })
+    mkdirSync(join(src, 'work', 'sample-app'), { recursive: true })
+    git(join(src, 'work', 'sample-app'), 'init', '-q')
     const url = await python(tool('Key-Manager', 'web_server.py'), 18730)
     await post(url, '/api/save_git_profile', { args: [{ name: 'Sample Work', note: '工作用的 repo', folders: [join(src, 'work')], fields: { 'user.name': 'Demo User', 'user.email': 'demo.work@example.com', ssh_key: 'id_ed25519_sample_server' } }] })
     const page = await open(url)
+    await page.waitForSelector('#main:not([hidden])')
     const view = async (name, file) => {
       await page.click(`[data-page="${name}"]`)
       await page.waitForTimeout(2500)
-      await shot(page, file)
+      if (file) await shot(page, file)
     }
     await view('dashboard', 'key-manager/overview-1.png')
     await view('ssh', 'key-manager/ssh-1.png')
     await view('gpg', 'key-manager/gpg-1.png')
     await view('git', 'key-manager/git-1.png')
-    await view('profiles', 'key-manager/profiles-1.png')
+    // 檢查生效值：Repo 在 Sample Work 的資料夾底下
+    await page.click('#checkBtn')
+    await page.waitForSelector('#check-dialog[open]')
+    await page.fill('#checkPath', join(src, 'work', 'sample-app'))
+    await page.click('#checkRun')
+    await page.waitForFunction(() => document.querySelector('#checkOut table'))
+    await page.waitForTimeout(400)
+    await shot(page, 'key-manager/check-1.png')
+    await page.keyboard.press('Escape')
+    await page.waitForFunction(() => !document.querySelector('#check-dialog').open)
+    // 備份與還原：上面儲存資料夾設定時留下的全域 .gitconfig 備份
+    await view('backups')
+    await page.click('#bakList [data-bak]')
+    await page.waitForTimeout(800)
+    await shot(page, 'key-manager/backups-1.png')
   },
 
   async 'cfg-manager'() {
