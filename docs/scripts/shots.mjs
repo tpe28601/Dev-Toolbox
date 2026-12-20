@@ -379,12 +379,33 @@ const recipes = {
   async 'script-editor'() {
     const url = await powershell(tool('Script-Editor', 'Script-Web.ps1'), 18785)
     const page = await open(url)
-    await page.click('#btn-sample')
-    await page.waitForSelector('[data-sample]')
+    await page.waitForFunction(() => (document.querySelector('#svcText')?.textContent || '').includes('服務正常'))
+    // 專案選單 → 從範例開始
+    await page.click('#projBtn')
+    await page.click('.tb-menu:not([hidden]) >> text=從範例開始…')
+    await page.waitForSelector('#sampleList [data-sample]')
     await shot(page, 'script-editor/example-1.png')
-    await page.locator('[data-sample]').first().click()
-    await page.waitForFunction(() => document.querySelector('#task-list').children.length > 0)
+    await page.click('[data-sample="quicktool"]')
+    await page.waitForFunction(() => document.querySelectorAll('#taskList .se-task').length > 0)
+    // 空白專案本來就有一個任務，要等對話框關閉才算範例載入完成（對話框開著時 Ctrl+S 沒有作用）
+    await page.waitForFunction(() => !document.querySelector('#openDlg').open)
+    // 範例開成未命名：先取名儲存，問題數才會變成「可以匯出」
+    await page.keyboard.press('Control+s')
+    await page.waitForSelector('#saveDlg[open]')
+    await page.fill('#saveName', 'QuickTool')
+    await page.click('#saveGo')
+    await page.waitForFunction(() => !document.querySelector('#saveDlg').open)
+    await page.waitForFunction(() => document.querySelector('#issuesBtn').textContent.includes('可以匯出'))
+    // 選一個有參數的步驟，右邊顯示細節
+    await page.click('.se-task[data-ti="3"] .se-step[data-si="0"] .se-step__name')
+    await page.waitForFunction(() => !document.querySelector('#issuesBtn').textContent.includes('檢查中'))
+    await page.waitForTimeout(400)
     await shot(page, 'script-editor/editor-1.png')
+    await page.click('#previewBtn')
+    await page.waitForSelector('#pvDlg[open]')
+    await page.waitForFunction(() => /KB/.test(document.querySelector('#pvFoot').textContent))
+    await page.waitForTimeout(300)
+    await shot(page, 'script-editor/preview-1.png')
   },
 
   async 'key-manager'() {
