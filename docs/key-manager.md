@@ -164,7 +164,7 @@ python web_server.py                # 預設 port 8730，被占用時往上找
 python web_server.py --open-browser # 啟動後開瀏覽器
 ```
 
-服務只綁定 `127.0.0.1`，按 `Ctrl+C` 停止。環境沒有 `cryptography` 套件時，會改用本機的 `ssh-keygen` 產生 SSH 金鑰。
+服務只綁定 `127.0.0.1`，按 `Ctrl+C` 停止。環境沒有 `cryptography` 套件時，會改用本機的 `ssh-keygen` 產生 SSH 金鑰。這時要建立有密碼的金鑰，需要安裝 Git for Windows；沒有安裝會顯示錯誤，不會建立金鑰。
 
 ## 疑難排解
 
