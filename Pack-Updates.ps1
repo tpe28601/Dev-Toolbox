@@ -58,7 +58,7 @@ $packages = [ordered]@{
     'hlk-viewer' = @{
         dir = 'tools/HLK-Viewer'
         python = $true
-        files = @('Run-HLK-Viewer.bat', 'HLK-Web.ps1', 'Launch-HLK.ps1', 'cli-kit.ps1', 'hlk_viewer.pyw', 'hlk_core.py',
+        files = @('Run-HLK-Viewer.bat', 'HLK-Web.ps1', 'Launch-HLK.ps1', 'cli-kit.ps1', 'hlk_viewer.pyw', 'hlk_cli.py', 'hlk_core.py',
             'hlk_web.py', 'hlk_wtl.py', 'hlk_xlsx.py', 'standalone_update.py', 'ui')
     }
     'key-manager' = @{
