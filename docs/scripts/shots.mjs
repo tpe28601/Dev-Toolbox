@@ -3,7 +3,7 @@
 // 再用本機的 Edge 或 Chrome 拍照。不讀你自己的設定、金鑰和工具資料，也不碰正在執行的服務。
 //   --stage <資料夾>  假資料放哪裡（會出現在畫面上，預設 C:\dt-demo，結束後刪除）
 //   --keep            保留假資料夾，方便查問題
-// KVM Scope 只用模擬的鍵盤滑鼠，不開擷取卡；需要實機的畫面列在 docs/shots-todo.md。
+// KVM Scope 只用模擬的鍵盤滑鼠和模擬的 SUT 畫面，不開擷取卡；需要實機的畫面列在 docs/shots-todo.md。
 import { execFileSync, spawn } from 'node:child_process'
 import { cpSync, existsSync, mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -513,7 +513,48 @@ time.sleep(0.3)
 manager.stop(meta["session_id"])
 `)
     run('python', [seed, join(app, 'tools', 'KVM-Scope'), data])
-    const url = await python(tool('KVM-Scope', 'kvm_scope/web.py'), 18820, '--data-dir', data)
+    // 模擬的擷取卡：一張自己畫的 UEFI Shell 畫面
+    const screen = await browser.newPage({ viewport: { width: 1920, height: 1080 } })
+    await screen.setContent(`<body style="margin:0;background:#000;color:#d8d8d8;font:26px/1.45 Consolas,monospace;padding:36px 44px;white-space:pre">UEFI Interactive Shell v2.2
+EDK II
+UEFI v2.80 (Sample Platform, 0x00010000)
+Mapping table
+      FS0: Alias(s):HD0a0b:;BLK1:
+          PciRoot(0x0)/Pci(0x14,0x0)/USB(0x0,0x0)/HD(1,GPT)
+     BLK0: Alias(s):
+          PciRoot(0x0)/Pci(0x14,0x0)/USB(0x0,0x0)
+
+Press <span style="color:#ffff55">ESC</span> in 1 seconds to skip <span style="color:#ffff55">startup.nsh</span> or any other key to continue.
+<span style="color:#ffff55">Shell&gt;</span> ver
+UEFI Interactive Shell v2.2
+EDK II
+UEFI v2.80 (Sample Platform, 0x00010000)
+<span style="color:#ffff55">Shell&gt;</span> _</body>`)
+    writeFileSync(join(stage, 'screen.jpg'), await screen.screenshot({ type: 'jpeg', quality: 90 }))
+    await screen.close()
+    const sim = join(stage, 'sim.py')
+    write(sim, `
+import sys, time
+sys.path.insert(0, sys.argv.pop(1))
+FRAME = open(sys.argv.pop(1), "rb").read()
+from kvm_scope.core import mf, video
+from kvm_scope import web
+FORMAT = {"index": 0, "fourcc": "MJPG", "width": 1920, "height": 1080, "fps": 60.0}
+class Capture:
+    def __init__(self): self.pid, self.format, self.formats, self.stats, self.dead = 1, dict(FORMAT), [dict(FORMAT)], None, False
+    def read(self):
+        time.sleep(1 / 30)
+        if self.dead: raise mf.MfError("closed")
+        return FRAME
+    def close(self): self.dead = True
+    shutdown = close
+video.use_worker = lambda: True
+video.video_worker.open_capture = lambda index, **options: Capture()
+mf.available = lambda: True
+mf.list_capture_devices = lambda: [{"index": 0, "name": "USB Video", "link": "sample"}]
+sys.exit(web.main(sys.argv[1:]))
+`)
+    const url = await start('python', [sim, join(app, 'tools', 'KVM-Scope'), join(stage, 'screen.jpg'), '--port', '18820', '--data-dir', data], stage)
     await post(url, '/api/suts', { sut_id: 'sample-sut-1', name: 'Sample Platform 1', topology: 'kvm_only', ports: {}, note: '桌上型樣品' })
     await post(url, '/api/suts', { sut_id: 'sample-sut-2', name: 'Sample Platform 2', topology: 'kvm_only', ports: {}, note: '筆電樣品' })
     await post(url, '/api/permission', { sut_id: 'sample-sut-1', level: 'console_hid' })
@@ -554,13 +595,36 @@ manager.stop(meta["session_id"])
     await page.locator('#log-pattern').press('Enter')
     await page.waitForTimeout(1200)
     await shot(page, 'kvm-scope/hardware-2.png')
-    await go('bench')
+    await post(url, '/api/video/open', { index: 0 })
+    await go('bench', 2000)
+    await page.click('#vid-settings')
+    await page.waitForTimeout(1200)
+    await shot(page, 'kvm-scope/hardware-3.png')
+    await page.keyboard.press('Escape')
     await page.click('#kvm-start')
     await page.waitForSelector('#kvm-bar', { state: 'visible' })
     await shot(page, 'kvm-scope/control-1.png')
+    const record = () => page.locator('#kvm-bar [data-rec="toggle"]').evaluate((el) => el.click())
+    await record()
+    await page.waitForTimeout(3000)
+    await shot(page, 'kvm-scope/recording-1.png')
+    await record()
+    await page.waitForTimeout(1000)
     await page.click('#kvm-keys')
     await page.waitForSelector('#kvm-keypanel', { state: 'visible' })
+    await page.click('#kvm-keys-tabs [data-tab="windows"]')
     await shot(page, 'kvm-scope/control-2.png')
+    await page.click('#kvm-keys-tabs [data-tab="common"]')
+    await page.click('#kvm-keys-float')
+    await shot(page, 'kvm-scope/control-4.png')
+    await page.click('#kvm-fs')
+    await page.waitForFunction(() => document.fullscreenElement)
+    await page.mouse.move(700, 300)
+    await shot(page, 'kvm-scope/control-5.png')          // 滑鼠停在最上緣，控制列會打開
+    await page.evaluate(() => document.exitFullscreen())
+    await page.waitForTimeout(600)
+    await page.click('#kvm-keys-float')
+    await page.click('#kvm-keys-tabs [data-tab="mine"]')
     await page.click('#kvm-mine-add')
     await page.waitForSelector('#dlg-combo', { state: 'visible' })
     await shot(page, 'kvm-scope/control-3.png')

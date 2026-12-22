@@ -11,10 +11,8 @@
 
 | 檔名 | 停在哪個畫面 | 要框出什麼 |
 | --- | --- | --- |
-| `kvm-scope/hardware-3.png` | 工作台按「影像設定」，選好擷取卡 | 裝置、格式、解析度、fps 四個欄位。裝置名稱若含序號先遮掉 |
 | `kvm-scope/hid-2.png` | 設定 › 鍵盤滑鼠，後端是 CH9329，按過一次「重設晶片」 | 「重設晶片」「重開序列埠」兩顆按鈕和下方的恢復紀錄 |
 | `kvm-scope/bios-1.png` | 工作台開著公版 Setup 畫面，右側切到「畫面解析」並讀取一次 | 右側的頁面名稱、選項與目前值。需要先裝 OCR |
 | `kvm-scope/ocr-2.png` | 工作台開著 UEFI Shell，執行 `ver`，按「畫面轉文字」框選輸出 | 辨識結果視窗。需要先裝 OCR |
-| `kvm-scope/recording-1.png` | 工作台開著 UEFI Shell，正在錄影 | 控制列上的錄影狀態與時間 |
 
-`kvm-scope/control-1.png` 目前是模擬模式、畫面區是黑的。有實機時可以換成開著 UEFI Shell 的操作畫面。換過之後重跑 `npm run shots -- kvm-scope` 會蓋掉它。
+其他 KVM Scope 截圖用的是模擬的擷取卡和鍵盤滑鼠，SUT 畫面是腳本自己畫的 UEFI Shell。
