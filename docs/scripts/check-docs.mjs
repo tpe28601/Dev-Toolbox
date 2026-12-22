@@ -22,7 +22,7 @@ function walk(dir) {
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
     const path = join(dir, entry.name)
     if (entry.isDirectory()) {
-      return ['node_modules', '.vitepress', 'superpowers', '_generated', 'public', 'deploy', 'scripts'].includes(entry.name) ? [] : walk(path)
+      return ['node_modules', '.vitepress', 'superpowers', '_generated', 'public', 'scripts'].includes(entry.name) ? [] : walk(path)
     }
     return entry.name.endsWith('.md') ? [path] : []
   })

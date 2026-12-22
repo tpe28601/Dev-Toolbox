@@ -46,7 +46,7 @@ export default defineConfig({
   description: 'Windows 開發工具指南',
   base: '/Dev-Toolbox/',
   // superpowers/ 是本機草稿，不進 repo 也不能被建置
-  srcExclude: ['superpowers/**', 'deploy/**', 'scripts/**', '_generated/**', 'shots-todo.md'],
+  srcExclude: ['superpowers/**', 'scripts/**', '_generated/**', 'shots-todo.md'],
   head: [['link', { rel: 'icon', href: '/Dev-Toolbox/mark.svg', type: 'image/svg+xml' }]],
   themeConfig: {
     logo: '/mark.svg',
