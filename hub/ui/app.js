@@ -26,6 +26,14 @@ const TOOL_ICONS = {
   'build-runner': 'terminal', 'code-flow': 'git-branch', 'hlk-viewer': 'file-text', 'script-editor': 'file-code',
   'token-meter': 'gauge', 'kvm-scope': 'monitor'
 };
+// 說明網站與各工具的頁面（docs/ 的檔名）
+const DOCS_URL = 'https://tpe28601.github.io/Dev-Toolbox/';
+const DOC_PAGES = {
+  'git-ref-manager': 'git-ref-manager', 'agents-cfg-manager': 'cfg-manager', 'key-manager': 'key-manager',
+  'build-runner': 'build-runner', 'code-flow': 'code-flow', 'hlk-viewer': 'hlk-viewer', 'script-editor': 'script-editor',
+  'kvm-scope': 'kvm-scope/',
+};
+const HUB_ISSUE_URL = 'https://github.com/tpe28601/Dev-Toolbox/issues/new';
 const ACCENT_NAMES = { blue: '藍', green: '綠', violet: '紫', orange: '橘', rose: '玫瑰' };
 const BG_NAMES = { graphite: '石墨', warm: '暖灰', nord: '冷灰藍', contrast: '高對比', black: '純黑', plain: '經典',
   liquid: '液態玻璃', glass: '霧面玻璃', frost: '磨砂', metal: '金屬', pearl: '珠光', glow: '光暈', grid: '網格', dots: '點陣', dusk: '暮色', forest: '森林', mono: '黑白', cyber: '霓虹' };
@@ -233,7 +241,7 @@ function updateOffer(t) {
   const c = t && updateChecks.get(t.id);
   return c && !c.pending && c.offer && c.current === t.version ? c.offer : null;
 }
-// 總覽／側欄只在還沒檢查過時查一次（伺服器有 2 分鐘快取＋ETag）；過期重查交給工具頁與管理工具頁
+// 總覽／側欄只在還沒檢查過時查一次（伺服器有一小時快取）；過期重查交給工具頁與管理工具頁
 function peekUpdates() {
   for (const t of visibleTools()) if (t.canUpdate && t.installed && !updateChecks.has(t.id)) ensureUpdateCheck(t);
 }
@@ -425,6 +433,8 @@ function renderNav() {
   else els.navSettings.removeAttribute('aria-current');
   if (state.page === 'manage') $('navManage').setAttribute('aria-current', 'page');
   else $('navManage').removeAttribute('aria-current');
+  // 元件範例平常不放側欄（設定 › 進階可打開）；從 Ctrl+K 進到那頁時暫時顯示，才看得出目前在哪
+  $('navKit').classList.toggle('tb-hidden', state.settings?.showKit !== true && state.page !== 'kit');
   if (state.page === 'kit') $('navKit').setAttribute('aria-current', 'page');
   else $('navKit').removeAttribute('aria-current');
   // 窄版頂部列會橫向捲動：換頁時把目前的項目捲進畫面（輪詢重畫時不動，避免畫面跳）
@@ -432,7 +442,7 @@ function renderNav() {
   if (cur !== renderNav.last) {
     renderNav.last = cur;
     const item = els.side.querySelector('[aria-current="page"]');
-    if (item && els.side.scrollWidth > els.side.clientWidth) item.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    if (item && els.side.scrollWidth > els.side.clientWidth) item.scrollIntoView({ block: 'nearest', inline: 'center' });   // center：靠邊會被淡出遮住
   }
 }
 
@@ -793,6 +803,7 @@ function openSettings(tab) {
   if (tab) setSettingsTab(tab);
   setUrl();
   renderAll();
+  showSettingsTab();
   loadPython();
 }
 function openPage(page) {
@@ -955,6 +966,27 @@ $('hubCheck').addEventListener('click', () => {
   renderAll();
 });
 
+// 管理工具 →「檢查更新」：已安裝的官方工具全部立即重查（平常一小時查一次）
+$('checkTools').addEventListener('click', async () => {
+  const tools = state.tools.filter((t) => t.installed && t.canUpdate && !state.busy[t.id]);
+  if (!tools.length) { toast('info', '沒有已安裝的官方工具。'); return; }
+  const button = $('checkTools');
+  button.disabled = true;
+  button.classList.add('is-busy');
+  try {
+    for (const t of tools) updateChecks.set(t.id, { current: '', force: true });   // current 不符 → 立刻重查
+    const checks = tools.map((t) => ensureUpdateCheck(t));
+    await Promise.all(checks.map((c) => c.done));
+    const failed = checks.filter((c) => c.status === 'error');
+    const found = checks.filter((c) => c.offer).length;
+    if (failed.length) toast('warn', `${failed.length} 個工具查不到：${failed[0].message || '無法連到 GitHub'}`, 7000);
+    else toast('ok', found ? `有 ${found} 個工具可以更新。` : '都是最新版。');
+  } finally {
+    button.disabled = false;
+    button.classList.remove('is-busy');
+  }
+});
+
 const installProgress = $('installProgress');
 installProgress.addEventListener('cancel', (event) => event.preventDefault());
 
@@ -1024,7 +1056,7 @@ function ensureUpdateCheck(tool) {
   if (tool && (!check || check.current !== tool.version || (!check.pending && check.expires < Date.now() && !state.busy[tool.id]))) {
     check = { current: tool.version, pending: true, force: Boolean(check && check.force) };
     updateChecks.set(tool.id, check);
-    apiPost('/api/tools/update/check', { id: tool.id, force: Boolean(check.force) }).then(({ update, status, message, runFrom }) => {
+    check.done = apiPost('/api/tools/update/check', { id: tool.id, force: Boolean(check.force) }).then(({ update, status, message, runFrom }) => {
       check.offer = update;
       // 新伺服器回 status（available／latest／error）；舊伺服器沒有，就用有沒有 update 判斷
       check.status = status || (update ? 'available' : 'latest');
@@ -1188,6 +1220,13 @@ function setSettingsTab(tab) {
   });
   document.querySelectorAll('[data-set-panel]').forEach((p) => { p.hidden = p.dataset.setPanel !== tab; });
   if (state.page === 'settings') setUrl();
+  showSettingsTab();
+}
+// 窄版的設定分類是橫向捲動：把目前的分類捲進畫面（設定頁顯示中才有作用）
+function showSettingsTab() {
+  const nav = $('setNav');
+  const item = nav.querySelector('[aria-current="page"]');
+  if (item && nav.scrollWidth > nav.clientWidth) item.scrollIntoView({ block: 'nearest', inline: 'center' });
 }
 document.querySelectorAll('#setNav [data-set]').forEach((b) => b.addEventListener('click', () => setSettingsTab(b.dataset.set)));
 $('setNav').addEventListener('keydown', (ev) => {
@@ -1335,6 +1374,7 @@ async function loadPython() {
     const [s, p] = await Promise.all([apiGet('/api/settings'), apiGet('/api/python')]);
     state.settings = s.settings || { pythonPath: '' };
     renderKeepTools();
+    renderShowKit();
     els.pyPath.value = state.settings.pythonPath || '';
     setPyMode(state.settings.pythonPath ? 'manual' : 'auto');
     els.pySaved.textContent = state.settings.pythonPath ? '目前：使用指定路徑' : '目前：自動偵測';
@@ -1370,6 +1410,26 @@ $('keepTools').addEventListener('change', async (ev) => {
     toast('danger', `儲存失敗：${err.message}`, 7000);
   } finally {
     renderKeepTools();
+  }
+});
+
+// ---------- 進階：在側欄顯示「元件範例」 ----------
+function renderShowKit() {
+  const supported = !!(state.hub && Array.isArray(state.hub.features) && state.hub.features.includes('show-kit'));
+  $('showKit').checked = state.settings?.showKit === true;
+  $('showKit').disabled = !supported;
+  $('showKit').title = supported ? '' : RESTART_MSG;
+}
+
+$('showKit').addEventListener('change', async (ev) => {
+  ev.target.disabled = true;
+  try {
+    state.settings = (await apiPost('/api/settings', { showKit: ev.target.checked })).settings;
+  } catch (err) {
+    toast('danger', `儲存失敗：${err.message}`, 7000);
+  } finally {
+    renderShowKit();
+    renderNav();
   }
 });
 
@@ -1422,6 +1482,8 @@ function startPolling() {
 }
 document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
 
+
+function openExternal(url) { window.open(url, '_blank', 'noopener,noreferrer'); }
 
 let libraryFingerprint = '';
 let editingLink = null;
@@ -1525,9 +1587,11 @@ function renderLibrary() {
           }, true]);
         }
       }
-      // 官方工具：在 GitHub 查看（放在一般操作之後、刪除類操作之前）
+      // 官方工具：說明文件、回報問題、在 GitHub 查看（放在一般操作之後、刪除類操作之前）
+      if (DOC_PAGES[t.id]) more.push(['說明文件', 'book-open', () => openExternal(DOCS_URL + DOC_PAGES[t.id]), false, true]);
       if (/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/.test(t.repo || '')) {
-        more.push(['在 GitHub 查看', 'github', () => window.open(`https://github.com/${t.repo}`, '_blank', 'noopener,noreferrer'), false]);
+        more.push(['回報問題', 'bug', () => openExternal(`https://github.com/${t.repo}/issues/new`), false, true]);
+        more.push(['在 GitHub 查看', 'github', () => openExternal(`https://github.com/${t.repo}`), false, true]);
       }
       if (t.source === 'managed') more.push(['解除安裝', 'circle-x', () => confirmToolCleanup(t, 'uninstall'), true]);
       if (t.dataPath) more.push(['清除資料', 'trash-2', () => confirmToolCleanup(t, 'clearData'), true]);
@@ -1588,12 +1652,19 @@ function moreMenu(t, items) {
     if (wasMine) return;
     const menu = el('div', 'hub-menu');
     menu.setAttribute('role', 'menu');
-    for (const [label, ic, action, danger] of items) {
+    for (const [label, ic, action, danger, external] of items) {
       const it = el('button', 'hub-menu__item' + (danger ? ' hub-menu__item--danger' : ''));
       it.type = 'button';
       it.setAttribute('role', 'menuitem');
       it.innerHTML = icon(ic, { anim: 'pop' });
       it.append(el('span', '', label));
+      if (external) {   // 會開外部網站：右側加圖示，和側欄、關於一致
+        const mark = el('span', 'hub-ext');
+        mark.setAttribute('aria-hidden', 'true');
+        mark.innerHTML = icon('external-link', { size: 13 });
+        it.append(mark);
+        it.title = '在新分頁開啟';
+      }
       it.addEventListener('click', () => { closeMoreMenu(); action(); });
       menu.append(it);
     }
@@ -1830,6 +1901,7 @@ function syncHubFeatures(h) {
   const missing = UI_FEATURES.filter((f) => !have.includes(f));
   $('hubRestartNote').classList.toggle('tb-hidden', !missing.length);
   renderKeepTools();
+  renderShowKit();
 }
 
 async function installTool(t) {
@@ -2113,6 +2185,7 @@ function paletteItems() {
   }
   add('頁面', '總覽', icon('layout-dashboard'), openDash, 'dashboard home overview zonglan');
   add('頁面', '管理工具', icon('layers'), () => openPage('manage'), 'manage library install 安裝 匯入 連結');
+  add('頁面', '說明文件', icon('book-open'), () => openExternal(DOCS_URL), 'docs help manual 說明 文件 網站');
   add('頁面', '元件範例', icon('palette'), () => openPage('kit'), 'kit ui-kit component demo 元件');
   const SET_NAMES = { look: ['外觀', 'palette', 'appearance theme style 風格 強調色'], python: ['Python 直譯器', 'terminal', 'python venv'],
     update: ['更新', 'refresh-cw', 'update cleanup 清理'], advanced: ['進階', 'triangle-alert', 'advanced reset 重設'], about: ['關於', 'info', 'about version license 版本 授權'] };
@@ -2130,6 +2203,7 @@ function paletteItems() {
   for (const [m, [ic, label]] of Object.entries(THEME_META)) {
     add('風格', `深淺色：${label}`, icon(ic), () => TbTheme.set(m), `mode theme dark light ${m}`, m === cur.mode ? '目前' : '');
   }
+  add('指令', '回報 Hub 的問題', icon('bug'), () => openExternal(HUB_ISSUE_URL), 'issue bug report github 問題 回報');
   add('指令', '重新整理工具狀態', icon('refresh-cw'), () => refresh(), 'refresh reload');
   if (matchMedia('(min-width: 961px)').matches) {
     const collapsed = document.documentElement.dataset.hubSide === 'collapsed';
@@ -2277,7 +2351,8 @@ new MutationObserver(syncNavFade).observe(els.nav, { childList: true });
   setKitTab('demo');
   syncThemeControls();
   renderAll();
-  if (state.page === 'settings') loadPython();
+  if (state.page === 'settings') { showSettingsTab(); loadPython(); }
+  else apiGet('/api/settings').then((s) => { state.settings = s.settings || state.settings; renderNav(); }).catch(() => { /* 用預設值 */ });
   try {
     const h = await apiGet('/api/health');
     state.hub = h;

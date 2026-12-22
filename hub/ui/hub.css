@@ -3,6 +3,7 @@
 .hub-side-bottom { border-top: 1px solid var(--tb-border); padding-top: var(--tb-space-2); margin-top: var(--tb-space-2); }
 .hub-nav__dot { margin-left: auto; }
 .hub-page { display: flex; flex-direction: column; min-height: 0; flex: 1; }
+.hub-page-body { scrollbar-gutter: stable; }   /* 有沒有捲軸，內容右緣都在同一個位置 */
 .hub-toolbar { justify-content: space-between; padding: var(--tb-space-2) 0 var(--tb-space-3) var(--tb-space-1); }
 .hub-toolbar__info { display: flex; align-items: center; gap: var(--tb-space-2); flex-wrap: wrap; min-width: 0; flex: 1; }
 .hub-toolbar__brand { display: inline-flex; align-items: center; gap: var(--tb-space-2); min-width: 0; }
@@ -188,6 +189,10 @@
   background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .hub-menu__item:hover, .hub-menu__item:focus-visible { background: var(--tb-surface-2); outline: none; }
 .hub-menu__item--danger { color: var(--tb-danger); }
+/* 會開外部網站的項目：右側小圖示（側欄、「⋯」選單、設定 › 關於共用） */
+.hub-ext { display: inline-flex; flex: none; margin-inline-start: auto; opacity: .65; }
+.hub-ext .tb-icon, .hub-about__link .hub-ext .tb-icon { width: 13px; height: 13px; }
+.hub-about__link .hub-ext { margin-inline-start: 0; }
 .hub-menu__item--danger:hover, .hub-menu__item--danger:focus-visible { background: var(--tb-danger-soft); }
 
 /* 設定：Python 路徑完整顯示（可換行、可選取複製，滑過也有完整路徑） */
@@ -479,6 +484,7 @@ button.hub-about__link { border: 0; background: none; padding: 0; font: inherit;
 
 /* ----- 總覽：指標、常駐操作鈕、時間線 ----- */
 .hub-metrics { margin-bottom: var(--tb-space-2); }
+@media (max-width: 800px) { .hub-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); } }   /* 4 個指標排 4 或 2＋2，不排成 3＋1 */
 .hub-metrics .tb-metric__sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #dashToolsHead { margin-top: var(--tb-space-4); }
 .hub-tool-card { padding-bottom: var(--tb-space-3); }
@@ -606,3 +612,12 @@ button.hub-about__link { border: 0; background: none; padding: 0; font: inherit;
 :root[data-style=liquid] :is(.hub-search-btn, .hub-palette__item) { border-radius: 999px; }
 /* 設定頁左側選單：不要做成一塊面板（之前在液態玻璃下被模糊＋飽和放大成一塊亮藍底） */
 .hub-settings .tb-settings__nav { background: none; backdrop-filter: none; -webkit-backdrop-filter: none; }
+
+/* 手機寬度：管理工具上方三個按鈕排成 2＋1（滿寬），不會有一個單獨掛在第二列 */
+@media (max-width: 480px) {
+  #pageManage .hub-head-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); width: 100%; }
+  #pageManage .hub-head-actions > :last-child { grid-column: 1 / -1; }
+}
+/* 側欄收合或變成上方橫列時只留圖示本身（提示仍說明會開新分頁） */
+@media (max-width: 960px) { .hub-side .hub-ext { display: none; } }
+:root[data-hub-rail] .hub-side .hub-ext { display: none; }

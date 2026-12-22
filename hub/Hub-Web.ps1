@@ -149,12 +149,13 @@ function Test-VenvUsable([string]$VenvDir) {
 $script:SettingsFile = Join-Path $script:DataDir 'settings.json'
 
 function Get-HubSettings {
-    $o = [ordered]@{ pythonPath = ''; keepTools = $false }
+    $o = [ordered]@{ pythonPath = ''; keepTools = $false; showKit = $false }
     if (Test-Path -LiteralPath $script:SettingsFile) {
         try {
             $j = Read-JsonFile $script:SettingsFile
             if ($j.pythonPath) { $o.pythonPath = [string]$j.pythonPath }
             if ($j.keepTools -is [bool]) { $o.keepTools = $j.keepTools }
+            if ($j.showKit -is [bool]) { $o.showKit = $j.showKit }
         } catch { }
     }
     return [pscustomobject]$o
@@ -1112,11 +1113,90 @@ function Start-BackgroundRest([string]$Uri, $Headers, [int]$TimeoutSec = 12) {
     return @{ PS = $ps; Async = $ps.BeginInvoke() }
 }
 
-# GitHub Releases 查詢：帶 If-None-Match（ETag），304 不計入 GitHub 未登入每小時 60 次的上限。
+# GitHub Releases 查詢：帶 If-None-Match（ETag），沒變動時不用重傳整份清單。
+# 未登入每小時只能查 60 次，而且 304 也算一次（GitHub 只對有登入的請求免計），
+# 所以結果存檔、一小時內不重查，重開 Hub 也沿用；使用者按「檢查更新」才提早重查。
 # 回傳 @{ etag; releases } 或 @{ notModified } 或 @{ httpError; remaining; reset }；連線失敗 throw。
 $script:ReleaseCache = @{}   # repo → @{ ETag; Releases; At }
 # 同時在背景先抓好比目前版本新的 Release manifest（最多 5 個），主迴圈挑版本時直接用快取，不會被下載卡住
 $script:ToolManifestCache = @{}   # manifest 網址 → 內容（抓不到記成 'fail'）
+$script:ReleaseCacheMinutes = 60
+$script:ReleaseForceSeconds = 60       # GitHub 自己也快取 60 秒，更密集的手動檢查只會浪費次數
+$script:GitHubBlockedUntil = $null     # 次數用完時記下恢復時間，在那之前不再送出查詢
+$script:ReleaseCacheFile = Join-Path $script:DataDir 'release-cache.json'
+
+function Read-ReleaseCache {
+    if (-not [IO.File]::Exists($script:ReleaseCacheFile)) { return }
+    try {
+        $j = Read-JsonFile $script:ReleaseCacheFile
+        if ($j.version -ne 1) { return }
+        foreach ($r in @($j.repos)) {
+            if ($r.repo -notin $script:ToolReleaseRepos.Values) { continue }
+            $script:ReleaseCache[[string]$r.repo] = @{ ETag = [string]$r.etag; Releases = @($r.releases); At = [DateTimeOffset]::FromUnixTimeSeconds([long]$r.at).LocalDateTime }
+        }
+        foreach ($m in @($j.manifests)) { if ($m.url -and $m.data -is [pscustomobject]) { $script:ToolManifestCache[[string]$m.url] = $m.data } }
+    } catch {
+        # 檔案損毀：當作沒有快取，下次查詢會重寫
+        $script:ReleaseCache = @{}; $script:ToolManifestCache = @{}
+    }
+}
+
+# 只存挑選版本用得到的欄位；存不進去不影響檢查更新
+function Save-ReleaseCache {
+    $tmp = "$($script:ReleaseCacheFile).$PID.tmp"
+    try {
+        $repos = foreach ($k in $script:ReleaseCache.Keys) {
+            $c = $script:ReleaseCache[$k]
+            [pscustomobject]@{ repo = $k; etag = $c.ETag; at = ([DateTimeOffset]$c.At).ToUnixTimeSeconds(); releases = @($c.Releases) }
+        }
+        $manifests = foreach ($k in $script:ToolManifestCache.Keys) {
+            if ($script:ToolManifestCache[$k] -is [pscustomobject]) { [pscustomobject]@{ url = $k; data = $script:ToolManifestCache[$k] } }
+        }
+        $json = ConvertTo-Json ([pscustomobject]@{ version = 1; repos = @($repos); manifests = @($manifests) }) -Depth 8 -Compress
+        [IO.File]::WriteAllText($tmp, $json, (New-Object Text.UTF8Encoding($false)))
+        Move-Item -LiteralPath $tmp -Destination $script:ReleaseCacheFile -Force
+    } catch {
+        Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue
+    }
+}
+
+function Select-ReleaseFields($Releases) {
+    foreach ($r in @($Releases)) {
+        [pscustomobject]@{ tag_name = [string]$r.tag_name; draft = [bool]$r.draft; prerelease = [bool]$r.prerelease
+            html_url = [string]$r.html_url; published_at = [string]$r.published_at; body = [string]$r.body
+            assets = @(foreach ($a in @($r.assets)) { if ($a) { [pscustomobject]@{ name = $a.name; state = $a.state; size = $a.size; digest = $a.digest; label = $a.label } } }) }
+    }
+}
+
+# 比目前版本新的最新一版，manifest 的狀態：ready／missing／fail。
+# missing（例如剛解除安裝、目前版本變低）要立刻重查，否則挑版本時會在主迴圈下載，Hub 會卡住；
+# fail 是上次下載失敗，過幾分鐘再試。
+function Get-ReleaseManifestState($Cache, [string]$Repo, [string]$Id, [string]$Current) {
+    $best = ConvertTo-ToolVersion $Current
+    if (-not $best) { $best = [version]'0.0.0' }
+    $rel = $null
+    foreach ($r in @($Cache.Releases)) {
+        if ($r.draft -or $r.prerelease -or $r.tag_name -cnotmatch '^v(.+)$') { continue }
+        $v = ConvertTo-ToolVersion $Matches[1]
+        if ($v -and $v -gt $best) { $best = $v; $rel = $r }
+    }
+    if (-not $rel) { return 'ready' }
+    $name = "$Id-$best.update.json"
+    $asset = @($rel.assets | Where-Object { $_.name -ceq $name })
+    if ($asset.Count -ne 1 -or $asset[0].state -ne 'uploaded') { return 'ready' }   # 沒有可用的 manifest，重查也一樣
+    $m = $script:ToolManifestCache["https://github.com/$Repo/releases/download/v$best/$name"]
+    if ($m -is [pscustomobject]) { return 'ready' }
+    if ($m) { return 'fail' }
+    return 'missing'
+}
+
+function Get-GitHubLimitMessage {
+    $at = if ($script:GitHubBlockedUntil) { "，約 $($script:GitHubBlockedUntil.ToString('HH:mm')) 後恢復。" } else { '，請稍後再試。' }
+    return "GitHub 查詢次數已達上限（未登入每小時 60 次）$at"
+}
+
+Read-ReleaseCache
+
 function Start-ReleaseQuery([string]$Uri, [string]$ETag, [int]$TimeoutSec = 12, [string]$ToolId = '', [string]$Current = '', [string]$Repo = '') {
     $ps = [PowerShell]::Create()
     [void]$ps.AddScript({
@@ -1353,7 +1433,7 @@ function Route-Request($req, $ctx) {
                     ok = $true; id = [string]$script:HubManifest.id; version = [string]$script:HubManifest.version
                     pid = $PID; port = $Port; uptimeSec = [int]((Get-Date) - $script:StartedAt).TotalSeconds
                     # 介面用來判斷伺服器是不是新程式（介面檔更新後、伺服器沒重開時提示）
-                    features = @('cleanup', 'hub-update-status', 'update-progress', 'kit-demo', 'keep-tools')
+                    features = @('cleanup', 'hub-update-status', 'update-progress', 'kit-demo', 'keep-tools', 'show-kit')
                     uiKit = Get-UiKitVersion (Join-Path $script:KitDir 'ui-kit.css')
                     runFrom = $script:HubRunFrom
                     updateStorage = if ($script:ToolUpdateStore -eq $script:HubLibraryStore) { 'local' } else { 'portable' }
@@ -1443,7 +1523,7 @@ function Route-Request($req, $ctx) {
             $b = Read-JsonBody $req
             if ($b.confirm -isnot [bool] -or -not $b.confirm) { throw @{ code = 'BAD_REQUEST'; message = '請先確認重設。' } }
             Save-ToolLibrary ([pscustomobject]@{ imports = @(); links = @(); hidden = @() })
-            Save-HubSettings ([pscustomobject]@{ pythonPath = ''; keepTools = $false })
+            Save-HubSettings ([pscustomobject]@{ pythonPath = ''; keepTools = $false; showKit = $false })
             $script:ToolUpdateOffers.Clear()
             $script:RuntimeDetailCache.Clear()
             Send-JsonRaw $ctx @{ ok = $true }
@@ -1550,10 +1630,18 @@ function Route-Request($req, $ctx) {
             $repo = $script:ToolReleaseRepos[$t.Id]
             if (-not $repo) { throw '這個工具沒有設定公開更新來源。' }
             # GitHub 查詢在背景 runspace 跑（最多 12 秒），Hub 在等的時候照常回應其他請求。
-            # 同一個 repo 2 分鐘內直接用快取（按「檢查更新」force 時才重查）；重查帶 ETag，沒變動回 304、不計入次數上限。
+            # 同一個 repo 一小時內直接用快取（按「檢查更新」force 時才提早重查）；次數用完時在恢復前都不查。
             $cache = $script:ReleaseCache[$repo]
-            $fresh = $cache -and ((Get-Date) - $cache.At).TotalSeconds -lt 120 -and -not ($b.force -is [bool] -and $b.force)
-            $job = if ($fresh) { $null } else { Start-ReleaseQuery "https://api.github.com/repos/$repo/releases?per_page=100" $(if ($cache) { $cache.ETag } else { '' }) 12 $t.Id ([string]$t.Version) $repo }
+            $force = $b.force -is [bool] -and $b.force
+            $manifest = if ($cache) { Get-ReleaseManifestState $cache $repo $t.Id ([string]$t.Version) } else { 'missing' }
+            $age = if ($cache) { ((Get-Date) - $cache.At).TotalSeconds } else { -1 }
+            $maxAge = if ($manifest -eq 'missing') { 0 } elseif ($force) { $script:ReleaseForceSeconds }
+                elseif ($manifest -eq 'fail') { 300 } else { $script:ReleaseCacheMinutes * 60 }
+            $fresh = $cache -and $age -ge 0 -and $age -lt $maxAge
+            if ($script:GitHubBlockedUntil -and (Get-Date) -ge $script:GitHubBlockedUntil) { $script:GitHubBlockedUntil = $null }
+            $blocked = -not $fresh -and $null -ne $script:GitHubBlockedUntil
+            # manifest 不齊時不帶 ETag：304 不會附清單，也就不會再抓 manifest
+            $job = if ($fresh -or $blocked) { $null } else { Start-ReleaseQuery "https://api.github.com/repos/$repo/releases?per_page=100" $(if ($manifest -eq 'ready') { $cache.ETag } else { '' }) 12 $t.Id ([string]$t.Version) $repo }
             $ctx.Deferred = @{ State = @{ Tool = $t; Repo = $repo; Job = $job }; Poll = {
                 param($st, $c)
                 # status：available（有新版）／latest（已是最新）／error（連不到 GitHub 等）；
@@ -1573,21 +1661,23 @@ function Route-Request($req, $ctx) {
                     }
                     if ($null -eq $res) { return $false }
                     $r = $res.Data | Select-Object -Last 1
-                    if ($r.notModified -and $cache) { $cache.At = Get-Date; $releases = $cache.Releases }
+                    if ($r.notModified -and $cache) { $cache.At = Get-Date; $releases = $cache.Releases; Save-ReleaseCache }
                     elseif ($r.httpError) {
                         $limited = $r.httpError -in 403, 429 -and $r.remaining -eq '0'
+                        if ($limited) {
+                            $script:GitHubBlockedUntil = try { [DateTimeOffset]::FromUnixTimeSeconds([long]$r.reset).LocalDateTime } catch { (Get-Date).AddMinutes(10) }
+                        }
                         if ($cache) { $releases = $cache.Releases }   # 被限制或 GitHub 暫時錯誤：沿用上次查到的資料
-                        elseif ($limited) {
-                            $at = try { [DateTimeOffset]::FromUnixTimeSeconds([long]$r.reset).LocalDateTime.ToString('HH:mm') } catch { '' }
-                            & $sendError ("GitHub 查詢次數已達上限（未登入每小時 60 次）" + $(if ($at) { "，約 $at 後恢復。" } else { '，請稍後再試。' }))
-                            return $true
-                        } else { & $sendError "GitHub 回應 HTTP $($r.httpError)，請稍後再試。"; return $true }
+                        elseif ($limited) { & $sendError (Get-GitHubLimitMessage); return $true }
+                        else { & $sendError "GitHub 回應 HTTP $($r.httpError)，請稍後再試。"; return $true }
                     } else {
-                        $releases = @($r.releases)
+                        $releases = @(Select-ReleaseFields $r.releases)
                         $script:ReleaseCache[$st.Repo] = @{ ETag = [string]$r.etag; Releases = $releases; At = Get-Date }
                         if ($r.manifests) { foreach ($k in @($r.manifests.Keys)) { $script:ToolManifestCache[$k] = $r.manifests[$k] } }
+                        Save-ReleaseCache
                     }
-                } else { $releases = $cache.Releases }
+                } elseif ($cache) { $releases = $cache.Releases }
+                else { & $sendError (Get-GitHubLimitMessage); return $true }
                 $t = $st.Tool
                 $store = if ($t.Source -eq 'import') { Get-ImportedToolStore $t.ImportPath $t.Id } else { $ToolUpdateStore }
                 $offer = Select-ToolRelease $t $st.Repo $script:HubManifest.version $releases -LocalPython { param($id,$abi) Find-CompatibleToolPython $id $abi $store }
@@ -1685,6 +1775,10 @@ function Route-Request($req, $ctx) {
             if ($null -ne $b.keepTools) {
                 if ($b.keepTools -isnot [bool]) { throw @{ code = 'BAD_ARGS'; message = 'keepTools 只能是 true 或 false' } }
                 $cur.keepTools = $b.keepTools
+            }
+            if ($null -ne $b.showKit) {
+                if ($b.showKit -isnot [bool]) { throw @{ code = 'BAD_ARGS'; message = 'showKit 只能是 true 或 false' } }
+                $cur.showKit = $b.showKit
             }
             Save-HubSettings $cur
             Send-JsonRaw $ctx ([pscustomobject]@{ ok = $true; settings = $cur })

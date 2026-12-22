@@ -36,8 +36,9 @@
       <nav class="tb-nav" id="toolNav" aria-label="工具"></nav>
       <div class="hub-side-bottom">
         <a class="tb-nav__item" href="?page=manage" id="navManage" title="管理工具"><i data-hub-icon="layers" data-anim="bounce"></i><span class="tb-nav__label">管理工具</span></a>
-        <a class="tb-nav__item" href="?page=kit" id="navKit" title="元件範例"><i data-tb-icon="palette" data-anim="pop"></i><span class="tb-nav__label">元件範例</span></a>
+        <a class="tb-nav__item tb-hidden" href="?page=kit" id="navKit" title="元件範例"><i data-tb-icon="palette" data-anim="pop"></i><span class="tb-nav__label">元件範例</span></a>
         <a class="tb-nav__item" href="#" id="navTheme" title="切換深淺色"><i data-tb-icon="monitor"></i><span class="tb-nav__label">主題</span></a>
+        <a class="tb-nav__item" href="https://tpe28601.github.io/Dev-Toolbox/" id="navDocs" target="_blank" rel="noopener noreferrer" title="說明文件（在新分頁開啟 tpe28601.github.io）"><i data-hub-icon="book-open" data-anim="pop"></i><span class="tb-nav__label">說明文件</span><span class="hub-ext" aria-hidden="true"><i data-tb-icon="external-link" data-size="13"></i></span></a>
         <a class="tb-nav__item" href="?page=settings" id="navSettings" title="設定"><i data-tb-icon="settings" data-anim="spin"></i><span class="tb-nav__label">設定</span></a>
         <button class="tb-nav__item hub-nav--danger" id="navShutdown" type="button" title="關閉 Hub"><i data-hub-icon="power" data-anim="pulse"></i><span class="tb-nav__label">關閉 HUB</span></button>
       </div>
@@ -129,6 +130,7 @@
               <div class="tb-page-head__sub">已安裝的工具、網站連結，以及可以安裝的官方工具。</div>
             </div>
             <div class="hub-head-actions">
+              <button class="tb-btn" type="button" id="checkTools" title="立即向 GitHub 查詢所有已安裝的官方工具（平常每小時自動查一次）"><i data-tb-icon="refresh-cw" data-anim="spin"></i>檢查更新</button>
               <button class="tb-btn" type="button" id="importTool"><i data-tb-icon="folder-open" data-anim="bounce"></i>匯入本機工具</button>
               <button class="tb-btn tb-btn--primary" type="button" id="addLink"><i data-tb-icon="plus" data-anim="pop"></i>新增網站連結</button>
             </div>
@@ -281,6 +283,13 @@
               </div>
               <div class="hub-advanced__row">
                 <div>
+                  <div class="tb-choice__title" id="showKitTitle">在側欄顯示「元件範例」</div>
+                  <div class="tb-muted tb-small" id="showKitHint">開發工具介面時才需要。關閉時仍可以用 Ctrl+K 搜尋「元件範例」開啟。</div>
+                </div>
+                <label class="tb-switch"><input type="checkbox" id="showKit" aria-labelledby="showKitTitle" aria-describedby="showKitHint" disabled></label>
+              </div>
+              <div class="hub-advanced__row">
+                <div>
                   <div class="tb-choice__title">重設 Hub 設定</div>
                   <div class="tb-muted tb-small">清除外觀、Python 路徑、匯入的本機工具登記、網站連結與「顯示在 Hub」設定。已安裝的工具程式與工具自己的資料都會保留。</div>
                 </div>
@@ -308,7 +317,11 @@
                 <dt>作者</dt>
                 <dd>tpe28601</dd>
                 <dt>GitHub</dt>
-                <dd><a class="hub-about__link" href="https://github.com/tpe28601/Dev-Toolbox" target="_blank" rel="noopener noreferrer"><i data-hub-icon="github"></i>github.com/tpe28601/Dev-Toolbox</a></dd>
+                <dd><a class="hub-about__link" href="https://github.com/tpe28601/Dev-Toolbox" target="_blank" rel="noopener noreferrer" title="在新分頁開啟"><i data-hub-icon="github"></i>github.com/tpe28601/Dev-Toolbox<span class="hub-ext" aria-hidden="true"><i data-tb-icon="external-link" data-size="13"></i></span></a></dd>
+                <dt>說明文件</dt>
+                <dd><a class="hub-about__link" href="https://tpe28601.github.io/Dev-Toolbox/" target="_blank" rel="noopener noreferrer" title="在新分頁開啟"><i data-hub-icon="book-open"></i>tpe28601.github.io/Dev-Toolbox<span class="hub-ext" aria-hidden="true"><i data-tb-icon="external-link" data-size="13"></i></span></a></dd>
+                <dt>回報問題</dt>
+                <dd><a class="hub-about__link" href="https://github.com/tpe28601/Dev-Toolbox/issues/new" target="_blank" rel="noopener noreferrer" title="在新分頁開啟"><i data-hub-icon="bug"></i>在 GitHub 開 Hub 的 issue<span class="hub-ext" aria-hidden="true"><i data-tb-icon="external-link" data-size="13"></i></span></a></dd>
                 <dt>授權</dt>
                 <dd><span class="tb-badge">MIT License</span> <button class="hub-about__link" type="button" id="licenseOpen">查看授權條款</button></dd>
               </dl>
