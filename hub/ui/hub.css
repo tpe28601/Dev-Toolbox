@@ -158,14 +158,27 @@
 .hub-frame-fail { position: absolute; inset: 0; display: grid; place-items: center; padding: var(--tb-space-5); background: var(--tb-bg); }
 .hub-frame-fail__card { width: min(560px, 100%); display: flex; flex-direction: column; gap: var(--tb-space-4); }
 
-/* 管理工具：每列 [主要操作][顯示在 Hub][⋯]，三格固定寬度讓上下對齊 */
-.hub-library-actions--row { display: grid; grid-template-columns: 96px 148px 36px; align-items: center; gap: 10px; }
+/* 管理工具：每列 [更新][顯示在 Hub][開啟／安裝][⋯]。更新放最左邊：沒有新版時不會在按鈕之間留下空格，
+   其他三格固定寬度讓上下對齊；沒有開關的列（未安裝）主要按鈕仍在同一欄 */
+.hub-library-group { container-type: inline-size; }
+.hub-library-actions--row { display: grid; grid-template: "update toggle main more" / auto 124px 88px 36px; align-items: center; gap: 10px; }
 .hub-lib-slot { display: flex; justify-content: flex-end; min-width: 0; }
-.hub-lib-slot--toggle { justify-content: flex-start; }
+.hub-lib-slot--update { grid-area: update; margin-right: 12px; }
+.hub-lib-slot--toggle { grid-area: toggle; justify-content: flex-start; }
+.hub-lib-slot--main { grid-area: main; }
+.hub-lib-slot--more { grid-area: more; }
 .hub-lib-slot .tb-btn:not(.tb-btn--icon) { min-width: 72px; justify-content: center; }
-@media (max-width: 760px) {
-  .hub-library-actions--row { grid-template-columns: auto 1fr auto; width: 100%; }
-  .hub-lib-slot--main { justify-content: flex-start; }
+.hub-lib-slot .hub-lib-update.tb-btn { min-width: 136px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+/* 依清單寬度（不是視窗寬度，側欄可以收合）：放不下時操作列移到說明下方；手機寬度時更新自成一整列 */
+@container (max-width: 700px) {
+  .hub-library-actions--row { grid-template: "toggle update main more" / 1fr auto auto auto; width: 100%; }
+  .hub-lib-slot--update { margin-right: 0; }
+}
+@container (max-width: 460px) {
+  .hub-library-actions--row { grid-template: "toggle main more" / 1fr auto auto; }
+  .hub-library-actions--row.has-update { grid-template: "update update update" "toggle main more" / 1fr auto auto; }
+  .hub-library-actions--row:not(.has-update) .hub-lib-slot--update { display: none; }
+  .hub-lib-update { width: 100%; }
 }
 
 /* 「⋯」選單 */
@@ -275,10 +288,6 @@
 }
 
 /* ============ 回饋修正 2 ============ */
-
-/* 管理工具列：[顯示在 Hub][開啟／安裝][⋯]；沒有開關的列（未安裝）主要按鈕仍在同一欄 */
-.hub-library-actions--row { grid-template-columns: 148px 96px 36px; }
-@media (max-width: 760px) { .hub-library-actions--row { grid-template-columns: 1fr auto auto; } }
 
 /* 側欄底部：展開時是文字；收合時只有置中的盾牌圖示（滑過看位址、點一下複製網址） */
 .hub-side-foot { display: flex; align-items: center; gap: 6px; min-width: 0; }
@@ -410,9 +419,6 @@ a.tb-btn, a.tb-btn:hover { text-decoration: none; }
   .hub-foot-icon { width: 36px; height: 36px; }
 }
 
-/* 管理工具：有新版的工具在名稱下方顯示小的「更新 vX」按鈕（不佔用固定的三格操作欄） */
-.hub-lib-update { margin-top: 6px; padding: 3px 10px; min-height: 0; font-size: var(--tb-fs-sm); justify-self: start; width: max-content; }
-.hub-lib-update .tb-icon { width: 14px; height: 14px; }
 /* 設定 → 關於：產品、作者、GitHub、授權（沿用管理工具的圖示格與卡片樣式） */
 .hub-about__head { display: flex; align-items: center; gap: var(--tb-space-3); }
 .hub-about__list { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 8px var(--tb-space-4); margin: var(--tb-space-3) 0 0;

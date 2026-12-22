@@ -1473,25 +1473,29 @@ function renderLibrary() {
       const info = el('div', 'hub-library-info');
       const category = { import: '本機匯入', link: '網站連結', catalog: '官方工具', managed: '官方工具', bundled: '本機工具' }[t.source];
       info.append(el('strong', '', t.name), el('div', 'tb-muted', [category, t.version && 'v' + t.version].filter(Boolean).join(' · ')));
-      const offer = t.installed && t.canUpdate ? updateChecks.get(t.id)?.offer : null;
-      if (offer) {
-        const upd = el('button', 'tb-btn tb-btn--primary hub-lib-update');
-        upd.type = 'button';
-        upd.dataset.focusKey = t.id + ':update';
-        upd.disabled = Boolean(state.busy[t.id]);
-        upd.innerHTML = icon('download');
-        upd.append(document.createTextNode(state.busy[t.id] === 'update' ? '下載並安裝中…' : `更新 v${offer.version}`));
-        upd.addEventListener('click', () => applyUpdate(state.tools.find((x) => x.id === t.id)));
-        info.append(upd);
-      }
       if (t.error && t.source !== 'catalog') info.append(el('div', 'hub-library-error', t.error));
       if (t.desc || t.path || t.url) info.append(el('div', 'tb-muted', [t.desc, t.path || t.url].filter(Boolean).join(' · ')));
-      // 每列固定三格：[主要操作] [顯示在 Hub] [⋯ 更多]，上下對齊；用不到的格子留空
+      // 每列固定四格：[更新] [顯示在 Hub] [主要操作] [⋯ 更多]，上下對齊；用不到的格子留空
       const actions = el('div', 'hub-library-actions hub-library-actions--row');
+      const slotUpdate = el('div', 'hub-lib-slot hub-lib-slot--update');
       const slotMain = el('div', 'hub-lib-slot hub-lib-slot--main');
       const slotToggle = el('div', 'hub-lib-slot hub-lib-slot--toggle');
       const slotMore = el('div', 'hub-lib-slot hub-lib-slot--more');
       const more = [];   // [label, iconName, action, danger]
+      const offer = t.installed && t.canUpdate ? updateChecks.get(t.id)?.offer : null;
+      if (offer) {
+        const updating = state.busy[t.id] === 'update';
+        const upd = el('button', 'tb-btn tb-btn--primary hub-lib-update');
+        upd.type = 'button';
+        upd.dataset.focusKey = t.id + ':update';
+        upd.disabled = Boolean(state.busy[t.id]);
+        upd.classList.toggle('is-busy', updating);
+        upd.innerHTML = icon('download');
+        upd.append(document.createTextNode(updating ? '更新中…' : `更新 v${offer.version}`));
+        upd.addEventListener('click', () => applyUpdate(state.tools.find((x) => x.id === t.id)));
+        slotUpdate.append(upd);
+        actions.classList.add('has-update');
+      }
       if (t.source === 'catalog') {
         const install = libraryButton(state.busy[t.id] ? '處理中…' : '安裝', () => installTool(t), true);
         install.disabled = Boolean(state.busy[t.id]);
@@ -1528,7 +1532,7 @@ function renderLibrary() {
       if (t.source === 'managed') more.push(['解除安裝', 'circle-x', () => confirmToolCleanup(t, 'uninstall'), true]);
       if (t.dataPath) more.push(['清除資料', 'trash-2', () => confirmToolCleanup(t, 'clearData'), true]);
       if (more.length) slotMore.append(moreMenu(t, more));
-      actions.append(slotToggle, slotMain, slotMore);
+      actions.append(slotUpdate, slotToggle, slotMain, slotMore);
       row.append(glyph, info, actions);
       section.append(row);
     }
