@@ -471,6 +471,25 @@ function Write-ActiveToolVersion([string]$ToolStore, [string]$Version, [string]$
     } else { [IO.File]::Move($pending, $pointer) }
 }
 
+# 更新失敗時把版本指標改回 $Version。不擲例外：回傳空字串，或改不回去的原因，讓呼叫端把其他步驟做完。
+# 先比對內容，因為置換到一半失敗時，指標也可能已經不見
+function Restore-ActiveToolVersion([string]$ToolStore, [string]$Version, [string]$Stage) {
+    for ($try = 1; ; $try++) {
+        try {
+            if ([string](Read-ActiveToolVersion $ToolStore) -ceq $Version) { return '' }
+            try { Write-ActiveToolVersion $ToolStore $Version $Stage }
+            catch {
+                if (-not $Version) { throw }
+                [IO.File]::WriteAllText((Join-Path $ToolStore 'active.txt'), $Version)   # 暫存資料夾不能用時直接寫
+            }
+            return ''
+        } catch {
+            if ($try -ge 10) { return "版本指標改不回去（$(Join-Path $ToolStore 'active.txt')）：$($_.Exception.Message)" }
+            Start-Sleep -Milliseconds 300
+        }
+    }
+}
+
 # 剛結束的程序可能還占用檔案幾秒，搬不動時再試
 function Move-ToolDirectory([string]$From, [string]$To) {
     for ($try = 1; ; $try++) {
@@ -536,7 +555,6 @@ function Install-ToolRelease([string]$Store, $Tool, $Offer, [scriptblock]$Before
 
         $destination = Join-Path $toolStore $Offer.version
         $stale = Join-Path $stage 'stale'
-        $switched = $false
         $moved = $false
         $replaced = $false
         try {
@@ -549,25 +567,26 @@ function Install-ToolRelease([string]$Store, $Tool, $Offer, [scriptblock]$Before
             [IO.Directory]::Move($payload, $destination)
             $moved = $true
             Write-ActiveToolVersion $toolStore $Offer.version $stage
-            $switched = $true
             & $AfterSwitch
         } catch {
             $failure = $_
-            if ($switched) { Write-ActiveToolVersion $toolStore $previous $stage }
+            $pointerError = Restore-ActiveToolVersion $toolStore $previous $stage
             if ($moved) {
                 try { Move-ToolDirectory $destination (Join-Path $stage 'failed') } catch { }
             }
-            $lost = ''
+            $lost = if ($pointerError) { " $pointerError" } else { '' }
+            $kept = $false
             if ($replaced) {
                 # 這個版本原本就在本機：搬回去才重新啟動。搬不回去時暫存資料夾要留著，裡面是唯一的一份
                 try { Move-ToolDirectory $stale $destination } catch {
                     $keepStage = $true
-                    $lost = " 原本的 v$($Offer.version) 搬不回去，已保留在 ${stale}：$($_.Exception.Message)"
+                    $kept = $true
+                    $lost += " 原本的 v$($Offer.version) 搬不回去，已保留在 ${stale}：$($_.Exception.Message)"
                 }
             }
             # 目前版本就是搬不回去的那一份時，沒有可以重新啟動的版本
-            if (-not $lost -or $previous -cne $Offer.version) {
-                try { & $Recover } catch {
+            if (-not $kept -or $previous -cne $Offer.version) {
+                try { & $Recover $pointerError } catch {
                     throw "$($failure.Exception.Message)$lost 舊版已保留，但重新啟動失敗：$($_.Exception.Message)"
                 }
             }

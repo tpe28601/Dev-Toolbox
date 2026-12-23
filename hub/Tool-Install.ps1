@@ -129,8 +129,10 @@ function Invoke-ToolUpdate($Tool, $Offer, [bool]$RestartConfirmed) {
         }
     }
     $recover = {
+        param($PointerError)
         Set-HeldToolVersion $holdStore $holdBefore
-        if ($state.stopped) { [void](Invoke-HubMain 'start') }
+        # 指標改不回去時，啟動的會是剛才失敗的版本，所以讓工具停著
+        if ($state.stopped -and -not $PointerError) { [void](Invoke-HubMain 'start') }
     }
     if ($Offer.stored) { return (Switch-StoredTool $store $Tool $Offer $before $after $recover) }
     return (Install-ToolRelease $store $Tool $Offer $before $after $recover -SharePython:($Tool.Source -eq 'managed') -AnyVersion:([bool]$Offer.pick))
@@ -152,8 +154,11 @@ function Switch-StoredTool([string]$Store, $Tool, $Offer, [scriptblock]$BeforeSw
             & $AfterSwitch
         } catch {
             $failure = $_
-            Write-ActiveToolVersion $toolStore $previous $stage
-            try { & $Recover } catch { throw "$($failure.Exception.Message) 已改回原本的版本，但重新啟動失敗：$($_.Exception.Message)" }
+            $pointerError = Restore-ActiveToolVersion $toolStore $previous $stage
+            try { & $Recover $pointerError } catch {
+                throw "$($failure.Exception.Message) $(if ($pointerError) { $pointerError } else { '已改回原本的版本，但重新啟動失敗' })：$($_.Exception.Message)"
+            }
+            if ($pointerError) { throw "$($failure.Exception.Message) $pointerError" }
             throw $failure
         }
         return [pscustomobject]@{ version = $Offer.version }
