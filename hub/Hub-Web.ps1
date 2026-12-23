@@ -1903,7 +1903,7 @@ function Route-Request($req, $ctx) {
         }
         '/api/tools/library' {
             try { Update-ToolLibrary (Read-JsonBody $req) }
-            catch { throw @{ code = 'LIBRARY_ERROR'; message = $_.Exception.Message } }
+            catch { throw @{ code = $(if ($_.TargetObject.code) { $_.TargetObject.code } else { 'LIBRARY_ERROR' }); message = (Get-ErrorMessage $_) } }
             Send-JsonRaw $ctx @{ ok = $true }
             return
         }
