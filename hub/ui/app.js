@@ -1616,6 +1616,7 @@ async function loadPython() {
     renderKeepTools();
     renderShowKit();
     renderAppWindow();
+    renderAutoStart();
     els.pyPath.value = state.settings.pythonPath || '';
     setPyMode(state.settings.pythonPath ? 'manual' : 'auto');
     els.pySaved.textContent = state.settings.pythonPath ? '目前：使用指定路徑' : '目前：自動偵測';
@@ -1672,6 +1673,27 @@ $('appWindow').addEventListener('change', async (ev) => {
     toast('danger', `儲存失敗：${err.message}`, 7000);
   } finally {
     renderAppWindow();
+  }
+});
+
+// ---------- 進階：開機自動啟動（「啟動」資料夾的捷徑） ----------
+function renderAutoStart() {
+  const supported = hasFeature('auto-start');
+  $('autoStart').checked = supported && state.settings?.autoStart === true;
+  $('autoStart').disabled = !supported;
+  $('autoStart').title = supported ? '' : RESTART_MSG;
+}
+
+$('autoStart').addEventListener('change', async (ev) => {
+  const on = ev.target.checked;
+  ev.target.disabled = true;
+  try {
+    state.settings = (await apiPost('/api/settings', { autoStart: on })).settings;
+    toast('ok', on ? '登入 Windows 後會在背景啟動 Hub' : '已關閉開機自動啟動');
+  } catch (err) {
+    toast('danger', `儲存失敗：${err.message}`, 7000);
+  } finally {
+    renderAutoStart();
   }
 });
 
@@ -2166,6 +2188,7 @@ function syncHubFeatures(h) {
   renderKeepTools();
   renderShowKit();
   renderAppWindow();
+  renderAutoStart();
 }
 
 async function installTool(t) {

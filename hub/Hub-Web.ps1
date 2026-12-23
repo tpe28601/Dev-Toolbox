@@ -164,6 +164,47 @@ function Get-HubSettings {
     return [pscustomobject]$o
 }
 
+# 開機自動啟動：不存在 settings.json，以「啟動」資料夾裡的捷徑為準，使用者自己刪掉捷徑也算關閉
+function Get-AutoStartLink {
+    $dir = [Environment]::GetFolderPath('Startup')
+    if (-not $dir) { return $null }
+    return (Join-Path $dir 'Dev-Toolbox Hub.lnk')
+}
+
+function Test-AutoStart {
+    $link = Get-AutoStartLink
+    if (-not $link -or -not [IO.File]::Exists($link)) { return $false }
+    try {
+        $target = (New-Object -ComObject WScript.Shell).CreateShortcut($link).TargetPath
+        return ($target -ieq (Join-Path $InstallationRoot 'Run-Hub.bat'))   # 別份 Dev-Toolbox 的捷徑不算
+    } catch { return $false }
+}
+
+function Set-AutoStart([bool]$On) {
+    $link = Get-AutoStartLink
+    if (-not $On) {
+        if (Test-AutoStart) { [IO.File]::Delete($link) }
+        return
+    }
+    $bat = Join-Path $InstallationRoot 'Run-Hub.bat'
+    if (-not $link -or -not [IO.File]::Exists($bat)) { throw @{ code = 'AUTOSTART_FAILED'; message = '找不到「啟動」資料夾或 Run-Hub.bat，無法設定開機自動啟動。' } }
+    try {
+        $sc = (New-Object -ComObject WScript.Shell).CreateShortcut($link)
+        $sc.TargetPath = $bat
+        $sc.Arguments = 'web background'
+        $sc.WorkingDirectory = $InstallationRoot
+        $sc.WindowStyle = 7   # 最小化
+        $sc.Description = '登入 Windows 後在背景啟動 Dev-Toolbox Hub'
+        $sc.Save()
+    } catch { throw @{ code = 'AUTOSTART_FAILED'; message = "無法設定開機自動啟動：$($_.Exception.Message)" } }
+}
+
+function Get-SettingsView {
+    $o = Get-HubSettings
+    $o | Add-Member -NotePropertyName autoStart -NotePropertyValue (Test-AutoStart)
+    return $o
+}
+
 function Save-HubSettings($obj) {
     $json = ConvertTo-Json $obj -Depth 5
     $tmp = "$($script:SettingsFile).tmp"
@@ -1534,7 +1575,7 @@ function Route-Request($req, $ctx) {
                     ok = $true; id = [string]$script:HubManifest.id; version = [string]$script:HubManifest.version
                     pid = $PID; port = $Port; uptimeSec = [int]((Get-Date) - $script:StartedAt).TotalSeconds
                     # 介面用來判斷伺服器是不是新程式（介面檔更新後、伺服器沒重開時提示）
-                    features = @('cleanup', 'hub-update-status', 'update-progress', 'kit-demo', 'keep-tools', 'show-kit', 'app-window', 'release-notes', 'tool-versions')
+                    features = @('cleanup', 'hub-update-status', 'update-progress', 'kit-demo', 'keep-tools', 'show-kit', 'app-window', 'auto-start', 'release-notes', 'tool-versions')
                     uiKit = Get-UiKitVersion (Join-Path $script:KitDir 'ui-kit.css')
                     runFrom = $script:HubRunFrom
                     updateStorage = if ($script:ToolUpdateStore -eq $script:HubLibraryStore) { 'local' } else { 'portable' }
@@ -1550,7 +1591,7 @@ function Route-Request($req, $ctx) {
                 return
             }
             '/api/settings' {
-                Send-JsonRaw $ctx ([pscustomobject]@{ ok = $true; settings = (Get-HubSettings) })
+                Send-JsonRaw $ctx ([pscustomobject]@{ ok = $true; settings = (Get-SettingsView) })
                 return
             }
             '/api/tools/update/progress' {
@@ -1625,6 +1666,7 @@ function Route-Request($req, $ctx) {
             if ($b.confirm -isnot [bool] -or -not $b.confirm) { throw @{ code = 'BAD_REQUEST'; message = '請先確認重設。' } }
             Save-ToolLibrary ([pscustomobject]@{ imports = @(); links = @(); hidden = @() })
             Save-HubSettings ([pscustomobject]@{ pythonPath = ''; keepTools = $false; showKit = $false; appWindow = $true })
+            Set-AutoStart $false
             $script:ToolUpdateOffers.Clear()
             $script:RuntimeDetailCache.Clear()
             Send-JsonRaw $ctx @{ ok = $true }
@@ -1965,8 +2007,12 @@ function Route-Request($req, $ctx) {
                 if ($b.appWindow -isnot [bool]) { throw @{ code = 'BAD_ARGS'; message = 'appWindow 只能是 true 或 false' } }
                 $cur.appWindow = $b.appWindow
             }
+            if ($null -ne $b.autoStart) {
+                if ($b.autoStart -isnot [bool]) { throw @{ code = 'BAD_ARGS'; message = 'autoStart 只能是 true 或 false' } }
+                Set-AutoStart $b.autoStart
+            }
             Save-HubSettings $cur
-            Send-JsonRaw $ctx ([pscustomobject]@{ ok = $true; settings = (Get-HubSettings) })
+            Send-JsonRaw $ctx ([pscustomobject]@{ ok = $true; settings = (Get-SettingsView) })
             return
         }
         '/api/python/check' {
