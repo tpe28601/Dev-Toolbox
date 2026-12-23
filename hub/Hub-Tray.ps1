@@ -23,11 +23,11 @@ $script:EventsFile = Join-Path $DataDir 'hub-events.json'   # 要顯示的通知
 [void][IO.Directory]::CreateDirectory($script:JobsDir)
 
 # ---------------- 和 Hub 溝通 ----------------
-function Invoke-HubApi([string]$Url, [string]$Path, [string]$Method = 'GET', $Body = @{}) {
+function Invoke-HubApi([string]$Url, [string]$Path, [string]$Method = 'GET', $Body = @{}, [int]$TimeoutMs = 3000) {
     # 失敗回 $null，不擲例外
     try {
         $req = [Net.HttpWebRequest]::Create("$Url$Path")
-        $req.Method = $Method; $req.Timeout = 3000; $req.ReadWriteTimeout = 3000; $req.Proxy = $null
+        $req.Method = $Method; $req.Timeout = $TimeoutMs; $req.ReadWriteTimeout = $TimeoutMs; $req.Proxy = $null
         if ($Method -eq 'POST') {
             $req.ContentType = 'application/json'
             $req.Headers.Add('X-Toolbox-Request', '1')
@@ -145,13 +145,22 @@ function Close-Hub {
         if ($stays.Count) { $text += "`n`n會繼續執行：$($stays -join '、')。" }
         if ((Show-Message $text 'OKCancel' 'Warning') -ne 'OK') { return }
     }
-    $answer = Invoke-HubApi $h.Url '/api/shutdown' 'POST'
-    if ($answer -and -not $answer.ok) { [void](Show-Message ([string]$answer.error.message) 'OK' 'Warning'); return }
-    # 圖示在計時器發現 Hub 已關閉後才消失。Hub 忙碌時沒有馬上回答，但要求已經送到，忙完就會關閉，
-    # 所以先等；太久沒有關才問要不要強制結束（Step-Tray）
+    # 圖示在計時器發現 Hub 已關閉後才消失。Hub 忙碌時不會馬上關，太久沒有關才問要不要強制結束（Step-Tray）
     $script:ClosedHere = $true
     $script:CloseAskedAt = Get-Date
     Set-Phase 'Closing'
+    Send-CloseRequest $h.Url 3000
+}
+
+# Hub 忙碌時，等不到回答就斷線的要求會被丟掉，所以關閉前每 2 秒重送一次
+function Send-CloseRequest([string]$Url, [int]$TimeoutMs) {
+    $answer = Invoke-HubApi $Url '/api/shutdown' 'POST' @{} $TimeoutMs
+    $script:CloseSentAt = Get-Date
+    if (-not $answer -or $answer.ok) { return }
+    # Hub 拒絕關閉（例如正在安裝）
+    $script:ClosedHere = $false
+    Set-Phase 'Running'
+    [void](Show-Message ([string]$answer.error.message) 'OK' 'Warning')
 }
 
 function Stop-FrozenHub {
@@ -241,6 +250,7 @@ function Step-Tray {
     }
     if ($script:Phase -eq 'Closing' -and $h.State -eq 'Running') {
         if (((Get-Date) - $script:CloseAskedAt).TotalSeconds -gt 20) { Stop-FrozenHub }
+        elseif (((Get-Date) - $script:CloseSentAt).TotalSeconds -gt 2) { Send-CloseRequest $h.Url 1000 }
         return
     }
     if ($h.State -eq 'Closed') {
@@ -275,6 +285,7 @@ $script:ExitCode = 0
 $script:EverRan = $false
 $script:ClosedHere = $false
 $script:CloseAskedAt = $null
+$script:CloseSentAt = $null
 $script:BalloonTool = ''
 $script:EventStamp = 0L
 $script:EventSeq = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()   # 圖示出現之前的通知不補
