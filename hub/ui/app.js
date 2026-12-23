@@ -320,7 +320,7 @@ function createFrame(t) {
   const frame = el('iframe');
   frame.title = t.name || '工具畫面';
   frame.setAttribute('referrerpolicy', 'no-referrer');
-  frame.setAttribute('allow', 'fullscreen');   // 讓工具（例如 Code Flow）可以用瀏覽器全螢幕
+  frame.setAttribute('allow', 'fullscreen; clipboard-write');   // 全螢幕（例如 Code Flow）、複製圖片到剪貼簿（例如 KVM Scope 截圖）
   const origin = new URL(t.running.url).origin;
   const rec = { panel, frame, url: t.running.url, origin, loaded: false, timer: 0 };
   frame.addEventListener('load', () => {
