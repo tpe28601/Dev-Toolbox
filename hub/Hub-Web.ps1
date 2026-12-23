@@ -643,7 +643,7 @@ function Get-ActiveJobs([string]$Id) {
 function Get-JobsInfo([string]$Id) {
     $s = if ($script:JobWatch) { $script:JobWatch.Data.state[$Id] }
     if (-not $s) { return [pscustomobject]@{ status = ''; at = 0L } }
-    $status = if ($s.ok) { 'ok' } elseif ([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() - $s.since -lt 10000) { 'retry' } elseif ($s.at) { 'stale' } else { 'unknown' }
+    $status = if ($s.ok) { 'ok' } elseif ([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() - $(if ($s.at) { $s.at } else { $s.since }) -lt 10000) { 'retry' } elseif ($s.at) { 'stale' } else { 'unknown' }
     return [pscustomobject]@{ status = $status; at = [long]$s.at }
 }
 
