@@ -666,8 +666,14 @@ function Get-Activity([int]$Limit) {
             time = (ConvertTo-TimeMs ([string]$h.time)); status = $st }
     }
 
-    $items = @($items | Where-Object { $_.time -gt 0 } | Sort-Object { [long]$_.time } -Descending | Select-Object -First $Limit)
-    return [pscustomobject]@{ ok = $true; result = $items }
+    $items = @($items | Where-Object { $_.time -gt 0 } | Sort-Object { [long]$_.time } -Descending)
+    # tools：會回報工作的工具與各自最近一次（不受 limit 影響，某個工具工作很多時也不會擠掉別的）
+    $tools = foreach ($id in 'build-runner', 'git-ref-manager', 'agents-cfg-manager') {
+        $mine = @($items | Where-Object { $_.tool -eq $id })
+        $last = if ($mine.Count) { $mine[0] } else { $null }   # 直接放空管線會變成 {}，前端會當成有記錄
+        [pscustomobject]@{ id = $id; last = $last }
+    }
+    return [pscustomobject]@{ ok = $true; result = @($items | Select-Object -First $Limit); tools = @($tools) }
 }
 
 # ui-kit.css 第一行的版本（「/* ui-kit 4.0.0 — …」）；依檔案時間快取，輪詢時不重複讀檔
@@ -1190,6 +1196,20 @@ function Get-ReleaseManifestState($Cache, [string]$Repo, [string]$Id, [string]$C
     return 'missing'
 }
 
+# 正式版清單（新到舊），更新說明視窗用；草稿與預覽版不列
+function Get-ReleaseHistory($Releases) {
+    $rows = foreach ($r in @($Releases)) {
+        if ($r.draft -or $r.prerelease -or $r.tag_name -cnotmatch '^v(.+)$') { continue }
+        $v = ConvertTo-ToolVersion $Matches[1]
+        if (-not $v) { continue }
+        $notes = [string]$r.body
+        [pscustomobject]@{ sort = $v; version = $v.ToString(); date = [string]$r.published_at
+            notes = $notes.Substring(0, [Math]::Min($notes.Length, 20000))
+            page = $(if ([string]$r.html_url -match '^https://github\.com/') { [string]$r.html_url } else { '' }) }
+    }
+    return @($rows | Sort-Object sort -Descending | Select-Object version, date, notes, page)
+}
+
 function Get-GitHubLimitMessage {
     $at = if ($script:GitHubBlockedUntil) { "，約 $($script:GitHubBlockedUntil.ToString('HH:mm')) 後恢復。" } else { '，請稍後再試。' }
     return "GitHub 查詢次數已達上限（未登入每小時 60 次）$at"
@@ -1433,7 +1453,7 @@ function Route-Request($req, $ctx) {
                     ok = $true; id = [string]$script:HubManifest.id; version = [string]$script:HubManifest.version
                     pid = $PID; port = $Port; uptimeSec = [int]((Get-Date) - $script:StartedAt).TotalSeconds
                     # 介面用來判斷伺服器是不是新程式（介面檔更新後、伺服器沒重開時提示）
-                    features = @('cleanup', 'hub-update-status', 'update-progress', 'kit-demo', 'keep-tools', 'show-kit')
+                    features = @('cleanup', 'hub-update-status', 'update-progress', 'kit-demo', 'keep-tools', 'show-kit', 'release-notes')
                     uiKit = Get-UiKitVersion (Join-Path $script:KitDir 'ui-kit.css')
                     runFrom = $script:HubRunFrom
                     updateStorage = if ($script:ToolUpdateStore -eq $script:HubLibraryStore) { 'local' } else { 'portable' }
@@ -1626,14 +1646,16 @@ function Route-Request($req, $ctx) {
         '/api/tools/update/check' {
             $b = Read-JsonBody $req
             $t = Get-UpdatableTool ([string]$b.id)
-            $script:ToolUpdateOffers.Remove($t.Id)
+            # list：只要各版的更新說明，不挑安裝套件，也不影響已經查好的更新
+            $list = $b.list -is [bool] -and $b.list
+            if (-not $list) { $script:ToolUpdateOffers.Remove($t.Id) }
             $repo = $script:ToolReleaseRepos[$t.Id]
             if (-not $repo) { throw '這個工具沒有設定公開更新來源。' }
             # GitHub 查詢在背景 runspace 跑（最多 12 秒），Hub 在等的時候照常回應其他請求。
             # 同一個 repo 一小時內直接用快取（按「檢查更新」force 時才提早重查）；次數用完時在恢復前都不查。
             $cache = $script:ReleaseCache[$repo]
             $force = $b.force -is [bool] -and $b.force
-            $manifest = if ($cache) { Get-ReleaseManifestState $cache $repo $t.Id ([string]$t.Version) } else { 'missing' }
+            $manifest = if ($cache -and $list) { 'ready' } elseif ($cache) { Get-ReleaseManifestState $cache $repo $t.Id ([string]$t.Version) } else { 'missing' }
             $age = if ($cache) { ((Get-Date) - $cache.At).TotalSeconds } else { -1 }
             $maxAge = if ($manifest -eq 'missing') { 0 } elseif ($force) { $script:ReleaseForceSeconds }
                 elseif ($manifest -eq 'fail') { 300 } else { $script:ReleaseCacheMinutes * 60 }
@@ -1642,7 +1664,7 @@ function Route-Request($req, $ctx) {
             $blocked = -not $fresh -and $null -ne $script:GitHubBlockedUntil
             # manifest 不齊時不帶 ETag：304 不會附清單，也就不會再抓 manifest
             $job = if ($fresh -or $blocked) { $null } else { Start-ReleaseQuery "https://api.github.com/repos/$repo/releases?per_page=100" $(if ($manifest -eq 'ready') { $cache.ETag } else { '' }) 12 $t.Id ([string]$t.Version) $repo }
-            $ctx.Deferred = @{ State = @{ Tool = $t; Repo = $repo; Job = $job }; Poll = {
+            $ctx.Deferred = @{ State = @{ Tool = $t; Repo = $repo; Job = $job; List = $list }; Poll = {
                 param($st, $c)
                 # status：available（有新版）／latest（已是最新）／error（連不到 GitHub 等）；
                 # 連線失敗也回 ok:true，讓介面分得出「已是最新」和「查不到」（舊欄位 update、message 不變）
@@ -1680,6 +1702,10 @@ function Route-Request($req, $ctx) {
                 else { & $sendError (Get-GitHubLimitMessage); return $true }
                 $t = $st.Tool
                 $store = if ($t.Source -eq 'import') { Get-ImportedToolStore $t.ImportPath $t.Id } else { $ToolUpdateStore }
+                if ($st.List) {
+                    Send-JsonRaw $c @{ ok = $true; status = 'list'; releases = @(Get-ReleaseHistory $releases) }
+                    return $true
+                }
                 $offer = Select-ToolRelease $t $st.Repo $script:HubManifest.version $releases -LocalPython { param($id,$abi) Find-CompatibleToolPython $id $abi $store }
                 $update = $null
                 if ($offer) {

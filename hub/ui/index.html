@@ -73,7 +73,13 @@
             <a class="tb-btn tb-btn--primary" href="?page=manage"><i data-hub-icon="layers"></i>管理工具</a>
           </div>
           <div class="hub-act-head" id="dashActsHead"><i data-tb-icon="history"></i><span>最近的工作</span></div>
+          <div class="hub-act-tools tb-hidden" id="dashActTools"></div>
+          <p class="tb-muted tb-small hub-act-note tb-hidden" id="dashActNote"></p>
           <ol class="tb-timeline hub-timeline" id="dashActs"></ol>
+          <div class="hub-act-more">
+            <button class="tb-btn tb-btn--sm tb-hidden" id="dashActMore" type="button"><i data-tb-icon="chevron-down"></i><span id="dashActMoreText">顯示更多</span></button>
+            <button class="tb-btn tb-btn--ghost tb-btn--sm tb-hidden" id="dashActLess" type="button"><i data-tb-icon="chevron-up"></i><span>收合</span></button>
+          </div>
         </div>
       </section>
 
@@ -309,6 +315,7 @@
                 </div>
                 <div class="hub-update-actions">
                   <span class="tb-badge hub-update-status" id="hubUpdateStatus" role="status">檢查中…</span>
+                  <button class="tb-btn" id="hubNotes" type="button"><i data-tb-icon="history" data-anim="spin"></i>更新說明</button>
                   <button class="tb-btn" id="hubCheck" type="button"><i data-tb-icon="refresh-cw" data-anim="pop"></i>檢查更新</button>
                   <button class="tb-btn tb-btn--primary tb-hidden" id="hubUpdate" type="button"></button>
                 </div>
@@ -443,6 +450,24 @@
       <a class="tb-btn tb-btn--ghost" href="https://github.com/tpe28601/Dev-Toolbox/blob/main/LICENSE" target="_blank" rel="noopener noreferrer"><i data-hub-icon="github"></i>在 GitHub 查看</a>
       <span class="hub-icon-actions__spacer"></span>
       <button class="tb-btn tb-btn--primary" type="button" id="licenseClose">關閉</button>
+    </div>
+  </dialog>
+  <!-- 更新說明：左邊選版本、右邊看內容 -->
+  <dialog class="tb-dialog hub-notes-dialog" id="notesDialog" aria-labelledby="notesTitle">
+    <h2 class="tb-dialog__title" id="notesTitle"></h2>
+    <div class="tb-muted tb-small" id="notesSub"></div>
+    <div class="hub-notes" id="notesBody">
+      <div class="hub-notes__list" id="notesList" role="group" aria-label="版本"></div>
+      <div class="hub-notes__main">
+        <div class="hub-notes__head" id="notesHead"></div>
+        <div class="hub-md" id="notesText" tabindex="0"></div>
+      </div>
+    </div>
+    <div class="hub-notes__state" id="notesState" role="status"></div>
+    <div class="tb-dialog__actions">
+      <a class="tb-btn tb-btn--ghost" id="notesLink" target="_blank" rel="noopener noreferrer" title="在新分頁開啟"><i data-hub-icon="github"></i>在 GitHub 查看<span class="hub-ext" aria-hidden="true"><i data-tb-icon="external-link" data-size="13"></i></span></a>
+      <span class="hub-icon-actions__spacer"></span>
+      <button class="tb-btn tb-btn--primary" type="button" id="notesClose">關閉</button>
     </div>
   </dialog>
   <dialog class="tb-dialog hub-library-dialog" id="installProgress" aria-labelledby="installProgressTitle">

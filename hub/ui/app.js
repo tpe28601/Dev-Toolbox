@@ -694,10 +694,56 @@ function dayLabel(ms) {
 function todayStart() { const n = new Date(); return new Date(n.getFullYear(), n.getMonth(), n.getDate()).getTime(); }
 const TL_TONE = { ok: 'ok', warn: 'warn', fail: 'danger' };
 
+// 「最近的工作」上方：會回報工作的工具，各自最近一次的結果（伺服器回傳 tools；舊伺服器沒有就不顯示）
+const ACT_LAST = { ok: ['ok', '成功'], warn: ['warn', '成功但有略過'], fail: ['danger', '失敗'] };
+function renderActTools() {
+  const sources = (state.activity && state.activity.tools) || [];
+  const box = $('dashActTools');
+  box.classList.toggle('tb-hidden', !sources.length);
+  $('dashActNote').classList.toggle('tb-hidden', !sources.length);
+  if (!sources.length) return;
+  const infos = sources.map((s) => ({ ...s, tool: state.tools.find((t) => t.id === s.id) })).filter((s) => s.tool);
+  box.replaceChildren(...infos.map(({ id, last, tool }) => {
+    const usable = Boolean(toolById(id));
+    const card = el(usable ? 'button' : 'div', 'tb-card hub-act-tool' + (usable ? ' tb-card--interactive' : ''));
+    if (usable) { card.type = 'button'; card.title = `開啟 ${tool.name}`; card.addEventListener('click', () => select(id)); }
+    const glyph = el('span', 'tb-card__icon');
+    glyph.innerHTML = toolIconHtml(tool);
+    glyph.setAttribute('aria-hidden', 'true');
+    const [tone, label] = last ? (ACT_LAST[last.status] || ['', '']) : ['', tool.installed ? '還沒有記錄' : '尚未安裝'];
+    const head = el('span', 'hub-act-tool__head');
+    head.append(el('strong', '', tool.name), el('span', 'tb-badge' + (tone ? ` tb-badge--${tone}` : ''), label));
+    const text = el('span', 'hub-act-tool__text');
+    text.append(head, el('span', 'tb-muted tb-small hub-act-tool__last', last ? `${last.title} · ${fmtAgo(last.time)}` : '做完工作後會顯示最近一次的結果'));
+    if (last) text.title = [last.title, last.detail].filter(Boolean).join('\n');
+    card.append(glyph, text);
+    return card;
+  }));
+  const others = state.tools.filter((t) => DOC_PAGES[t.id] && !sources.some((s) => s.id === t.id)).map((t) => t.name);
+  $('dashActNote').textContent = others.length ? `還不會回報工作：${others.join('、')}` : '';
+}
+
+// 時間軸預設只列最新 5 筆，「顯示更多」一次多 10 筆；展開的筆數在輪詢重畫後保留，重新載入才還原
+const ACT_FIRST = 5, ACT_STEP = 10;
+let actShown = ACT_FIRST;
+$('dashActMore').addEventListener('click', () => { actShown += ACT_STEP; renderActivity(); });
+$('dashActLess').addEventListener('click', () => {
+  actShown = ACT_FIRST;
+  renderActivity();
+  $('dashActMore').focus({ preventScroll: true });
+  $('dashActsHead').scrollIntoView({ block: 'nearest' });
+});
+
 function renderActivity() {
   if (!els.dashActs) return;
   els.dashActs.innerHTML = '';
-  const items = ((state.activity && state.activity.result) || []).slice(0, 12);
+  renderActTools();
+  const all = (state.activity && state.activity.result) || [];
+  const items = all.slice(0, actShown);
+  const hidden = all.length - items.length;
+  $('dashActMore').classList.toggle('tb-hidden', !hidden);
+  $('dashActMoreText').textContent = `顯示更多（還有 ${hidden} 筆）`;
+  $('dashActLess').classList.toggle('tb-hidden', items.length <= ACT_FIRST);
   if (!items.length) {
     els.dashActs.appendChild(el('li', 'tb-muted tb-small hub-timeline__empty', '目前沒有工作記錄；工具執行過工作後會顯示在這裡。'));
     return;
@@ -975,6 +1021,7 @@ $('checkTools').addEventListener('click', async () => {
   button.classList.add('is-busy');
   try {
     for (const t of tools) updateChecks.set(t.id, { current: '', force: true });   // current 不符 → 立刻重查
+    releaseLists.clear();   // 更新說明也跟著重讀（伺服器剛查過，不會多查）
     const checks = tools.map((t) => ensureUpdateCheck(t));
     await Promise.all(checks.map((c) => c.done));
     const failed = checks.filter((c) => c.status === 'error');
@@ -1039,6 +1086,87 @@ async function downloadAndInstall(name, request) {
     installProgress.close();
   }
 }
+
+// ---------- 更新說明（GitHub Release 內文；伺服器有一小時快取）----------
+const releaseLists = new Map();   // id → { pending, done, releases, error, expires }
+function hasFeature(name) { return Boolean(state.hub && Array.isArray(state.hub.features) && state.hub.features.includes(name)); }
+function fmtReleaseDate(text) {
+  const d = new Date(text);
+  return Number.isNaN(d.getTime()) ? '' : `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()}`;
+}
+function ensureReleases(tool) {
+  let entry = releaseLists.get(tool.id);
+  if (entry && (entry.pending || entry.expires > Date.now())) return entry;
+  entry = { pending: true, releases: entry ? entry.releases : null, error: '' };
+  releaseLists.set(tool.id, entry);
+  // 同一個工具正在檢查更新時等它查完，直接用它的快取，不多查一次 GitHub
+  entry.done = Promise.resolve(updateChecks.get(tool.id)?.done)
+    .then(() => apiPost('/api/tools/update/check', { id: tool.id, list: true }))
+    .then((r) => {
+      if (r.status === 'error') throw new Error(r.message);
+      entry.releases = r.releases || [];
+      entry.expires = Date.now() + 30 * 60000;
+    }).catch((err) => {
+      entry.error = err.message || '無法連到 GitHub';
+      entry.expires = Date.now() + 60000;
+    }).finally(() => { entry.pending = false; });
+  return entry;
+}
+
+const notesDialog = $('notesDialog');
+let notesFor = null;
+async function showNotes(tool) {
+  if (!hasFeature('release-notes')) { toast('warn', RESTART_MSG, 7000); return; }
+  const mine = notesFor = { tool };
+  $('notesTitle').textContent = `${tool.name}：更新說明`;
+  $('notesSub').textContent = tool.version ? `目前安裝 v${tool.version}` : '尚未安裝';
+  const known = releaseLists.get(tool.id);
+  if (known && known.error) known.expires = 0;   // 上次失敗：打開視窗就再試一次
+  const entry = ensureReleases(tool);
+  const setState = (text) => {
+    $('notesState').textContent = text;
+    $('notesState').classList.toggle('tb-hidden', !text);
+    $('notesBody').classList.toggle('tb-hidden', Boolean(text));
+    $('notesLink').classList.toggle('tb-hidden', Boolean(text));
+  };
+  setState(entry.releases && entry.releases.length ? '' : '讀取中…');
+  if (entry.releases && entry.releases.length) paintNotes(tool, entry.releases);
+  if (!notesDialog.open) notesDialog.showModal();
+  if (!entry.pending) { if (!entry.releases?.length) setState(entry.error || '還沒有發布過正式版。'); return; }
+  const had = Boolean(entry.releases && entry.releases.length);
+  await entry.done;
+  if (notesFor !== mine || !notesDialog.open) return;
+  if (!entry.releases || !entry.releases.length) { setState(entry.error ? `查不到更新說明：${entry.error}` : '還沒有發布過正式版。'); return; }
+  setState('');
+  if (!had) paintNotes(tool, entry.releases);
+}
+function paintNotes(tool, releases) {
+  const pick = (r) => {
+    $('notesList').querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.version === r.version)));
+    $('notesHead').textContent = `v${r.version} 的更新說明`;
+    mdRender($('notesText'), r.notes.trim() || '這一版沒有寫更新說明。');
+    $('notesText').scrollTop = 0;
+    $('notesLink').classList.toggle('tb-hidden', !r.page);
+    if (r.page) $('notesLink').href = r.page;
+  };
+  $('notesList').replaceChildren(...releases.map((r, i) => {
+    const b = el('button', 'hub-notes__ver');
+    b.type = 'button';
+    b.dataset.version = r.version;
+    const top = el('span', 'hub-notes__ver-top');
+    top.append(el('strong', '', 'v' + r.version));
+    if (r.version === tool.version) top.append(el('span', 'tb-badge tb-badge--ok', '目前'));
+    else if (i === 0) top.append(el('span', 'tb-badge tb-badge--accent', '最新'));
+    b.append(top, el('small', '', fmtReleaseDate(r.date)));
+    b.addEventListener('click', () => pick(r));
+    return b;
+  }));
+  pick(releases.find((r) => r.version === tool.version) || releases[0]);
+  requestAnimationFrame(() => $('notesList').querySelector('[aria-pressed="true"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' }));
+}
+$('notesClose').addEventListener('click', () => notesDialog.close());
+notesDialog.addEventListener('click', (ev) => { if (ev.target === notesDialog) notesDialog.close(); });
+$('hubNotes').addEventListener('click', () => { const hub = hubUpdateTarget(); if (hub) showNotes(hub); });
 
 function renderUpdateButton(button, tool) {
   const check = ensureUpdateCheck(tool);
@@ -1537,12 +1665,25 @@ function renderLibrary() {
       info.append(el('strong', '', t.name), el('div', 'tb-muted', [category, t.version && 'v' + t.version].filter(Boolean).join(' · ')));
       if (t.error && t.source !== 'catalog') info.append(el('div', 'hub-library-error', t.error));
       if (t.desc || t.path || t.url) info.append(el('div', 'tb-muted', [t.desc, t.path || t.url].filter(Boolean).join(' · ')));
-      // 每列固定四格：[更新] [顯示在 Hub] [主要操作] [⋯ 更多]，上下對齊；用不到的格子留空
+      // 每列固定五格：[更新] [顯示在 Hub] [更新說明] [主要操作] [⋯ 更多]，上下對齊；用不到的格子留空
       const actions = el('div', 'hub-library-actions hub-library-actions--row');
       const slotUpdate = el('div', 'hub-lib-slot hub-lib-slot--update');
       const slotMain = el('div', 'hub-lib-slot hub-lib-slot--main');
       const slotToggle = el('div', 'hub-lib-slot hub-lib-slot--toggle');
       const slotMore = el('div', 'hub-lib-slot hub-lib-slot--more');
+      const slotNotes = el('div', 'hub-lib-slot hub-lib-slot--notes');
+      if (DOC_PAGES[t.id]) {
+        const notes = el('button', 'tb-btn');
+        notes.type = 'button';
+        notes.dataset.focusKey = t.id + ':notes';
+        notes.dataset.notes = t.id;
+        notes.innerHTML = icon('history', { anim: 'spin' });
+        notes.append(document.createTextNode('更新說明'));
+        notes.setAttribute('aria-label', t.name + ' 的更新說明');
+        notes.addEventListener('click', () => showNotes(state.tools.find((x) => x.id === t.id) || t));
+        slotNotes.append(notes);
+        actions.classList.add('has-notes');
+      }
       const more = [];   // [label, iconName, action, danger]
       const offer = t.installed && t.canUpdate ? updateChecks.get(t.id)?.offer : null;
       if (offer) {
@@ -1596,7 +1737,7 @@ function renderLibrary() {
       if (t.source === 'managed') more.push(['解除安裝', 'circle-x', () => confirmToolCleanup(t, 'uninstall'), true]);
       if (t.dataPath) more.push(['清除資料', 'trash-2', () => confirmToolCleanup(t, 'clearData'), true]);
       if (more.length) slotMore.append(moreMenu(t, more));
-      actions.append(slotUpdate, slotToggle, slotMain, slotMore);
+      actions.append(slotUpdate, slotToggle, slotNotes, slotMain, slotMore);
       row.append(glyph, info, actions);
       section.append(row);
     }
