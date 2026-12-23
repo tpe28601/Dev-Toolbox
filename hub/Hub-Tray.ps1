@@ -133,15 +133,18 @@ function Restart-Hub {
 function Close-Hub {
     $h = Get-HubState
     if ($h.State -ne 'Running') { if ($script:Phase -eq 'Crashed') { Exit-Tray 0 }; return }
-    $r = Invoke-HubApi $h.Url '/api/tools'
+    $r = Invoke-HubApi $h.Url '/api/tools/jobs/refresh' 'POST' @{} 5000   # 立刻重查一次；查不到就用上一次的
+    if (-not $r -or -not $r.ok) { $r = Invoke-HubApi $h.Url '/api/tools' }
     $own = @($r.tools | Where-Object { $_.running -and $_.running.managed })
     $jobs = @(foreach ($t in @($r.tools)) { foreach ($j in @($t.jobs)) { if ($j) { "$($t.name)：$($j.title)" } } })
+    $unsure = @($r.tools | Where-Object { $_.jobsInfo -and $_.jobsInfo.status -ne 'ok' } | ForEach-Object { $_.name })
     $stops = @($own | Where-Object { -not $_.running.keep } | ForEach-Object { $_.name })
     $stays = @($own | Where-Object { $_.running.keep } | ForEach-Object { $_.name })
-    if ($stops.Count -or $jobs.Count -or -not $r) {
+    if ($stops.Count -or $jobs.Count -or $unsure.Count -or -not $r) {
         $text = '確定要關閉 Dev-Toolbox Hub？'
         if ($stops.Count) { $text += "`n`n會一起停止：$($stops -join '、')。進行中的工作會被中斷。" }
         if ($jobs.Count) { $text += "`n`n現在正在進行：`n$($jobs -join "`n")" }
+        if ($unsure.Count) { $text += "`n`n查不到 $($unsure -join '、') 目前的工作狀態，可能還有工作在進行。" }
         if ($stays.Count) { $text += "`n`n會繼續執行：$($stays -join '、')。" }
         if ((Show-Message $text 'OKCancel' 'Warning') -ne 'OK') { return }
     }

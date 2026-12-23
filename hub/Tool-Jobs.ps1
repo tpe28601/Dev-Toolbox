@@ -80,19 +80,29 @@ function Get-ToolJobs([string]$ToolId, [string]$Url, $Before) {
     return @{ active = $active; ended = $ended }
 }
 
-# 背景迴圈。$Watch：targets（主迴圈給的 id → 網址）、jobs（id → 進行中的工作）、ended（剛結束的工作，主迴圈取走）、stop
+# 背景迴圈。$Watch：targets（主迴圈給的 id → 網址）、jobs（id → 進行中的工作）、ended（剛結束的工作，主迴圈取走）、
+# state（id → @{ ok; at＝最後一次查到的時間; since＝開始查不到的時間 }，epoch ms）、ask／done（要求立刻查一輪的編號）、stop
 function Invoke-JobWatch($Watch) {
     while (-not $Watch.stop) {
+        $asked = $Watch.ask
         $targets = $Watch.targets
         foreach ($id in @($Watch.jobs.Keys)) { if (-not $targets.ContainsKey($id)) { $Watch.jobs.Remove($id) } }   # 工具已停止
+        foreach ($id in @($Watch.state.Keys)) { if (-not $targets.ContainsKey($id)) { $Watch.state.Remove($id) } }
         foreach ($id in @($targets.Keys)) {
             if ($Watch.stop) { return }
             try {
                 $r = Get-ToolJobs $id $targets[$id] $Watch.jobs[$id]
                 $Watch.jobs[$id] = @($r.active)
                 foreach ($e in @($r.ended)) { [void]$Watch.ended.Add([pscustomobject]@{ tool = $id; job = $e }) }
-            } catch { }   # 忙碌或正在關閉：保留上一次的結果，下次再查
+                $Watch.state[$id] = @{ ok = $true; at = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds(); since = 0L }
+            } catch {
+                # 忙碌或正在關閉：保留上一次的結果並記下查不到，畫面會標示過期
+                $last = $Watch.state[$id]
+                $since = if ($last -and -not $last.ok) { $last.since } else { [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() }
+                $Watch.state[$id] = @{ ok = $false; at = $(if ($last) { $last.at } else { 0L }); since = $since }
+            }
         }
-        for ($i = 0; $i -lt 15 -and -not $Watch.stop; $i++) { Start-Sleep -Milliseconds 200 }
+        $Watch.done = $asked
+        for ($i = 0; $i -lt 15 -and -not $Watch.stop -and $Watch.ask -eq $asked; $i++) { Start-Sleep -Milliseconds 200 }
     }
 }

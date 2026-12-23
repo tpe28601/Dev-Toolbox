@@ -591,13 +591,31 @@ function jobElapsed(job) {
   return min < 1 ? '不到 1 分鐘' : min < 60 ? `已 ${min} 分鐘` : `已 ${Math.floor(min / 60)} 小時 ${min % 60} 分`;
 }
 // 確認視窗用：會回報的工具列出實際的工作，不會回報的只能提醒
+// 查不到工具的工作狀態：stale＝顯示的是舊資料，unknown＝一直查不到；剛開始查不到（retry）先不提示
+function jobsStale(t) {
+  const s = t && t.jobsInfo && t.jobsInfo.status;
+  if (s === 'unknown') return '查不到工作狀態';
+  if (s !== 'stale') return '';
+  return `工作狀態已過期（最後更新 ${new Date(t.jobsInfo.at).toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit', hour12: false })}）`;
+}
+// 停止、更新、關閉前先請 Hub 立刻重查一次進行中的工作；查不到就用手上的資料
+let askingJobs = false;
+async function freshTools() {
+  if (!hasFeature('jobs-refresh') || !state.tools.some((t) => t.running && t.jobs)) return;
+  askingJobs = true;
+  try { state.tools = (await apiPost('/api/tools/jobs/refresh', {})).tools || state.tools; }
+  catch (_) { for (const t of state.tools) if (t.jobsInfo) t.jobsInfo.status = 'unknown'; }
+  finally { askingJobs = false; }
+}
 function interruptNote(tools) {
   const lines = tools.flatMap((t) => toolJobs(t).map((j) => `${t.name}：${j.title}${j.state === 'queued' ? '（排隊中）' : ''}`));
   const unknown = tools.filter((t) => !t.jobs).map((t) => t.name);
+  const unsure = tools.filter((t) => t.jobs && t.jobsInfo && t.jobsInfo.status !== 'ok').map((t) => t.name);
   return [
     lines.length ? `正在進行的工作可能會被中斷：\n${lines.join('\n')}` : '',
     unknown.length ? `${unknown.join('、')} 如果有進行中的工作，會被中斷。` : '',
-    !lines.length && !unknown.length ? '目前沒有進行中的工作。' : '',
+    unsure.length ? `查不到 ${unsure.join('、')} 目前的工作狀態，可能還有工作在進行。` : '',
+    !lines.length && !unknown.length && !unsure.length ? '目前沒有進行中的工作。' : '',
   ].filter(Boolean).join('\n');
 }
 
@@ -682,7 +700,9 @@ function renderDash() {
     else if (s === 'missing') sub = t.error || '未安裝';
     else if (t.crash) sub = crashText(t);
     else sub = [t.runtimeDetail, t.version ? `v${t.version}` : ''].filter(Boolean).join(' · ');
-    card.appendChild(el('div', 'tb-muted tb-small hub-tool-card__sub', sub));
+    const stale = s === 'running' ? jobsStale(t) : '';
+    if (stale) sub = stale;
+    card.appendChild(el('div', 'tb-muted tb-small hub-tool-card__sub' + (stale ? ' hub-tool-card__sub--warn' : ''), sub));
 
     // 操作鈕常駐（0.6.0）：未啟動→啟動；執行中→開啟、停止、新視窗；有新版→更新。規則與工具頁相同。
     if (busy) card.classList.add('is-busy-acts');
@@ -875,7 +895,8 @@ function renderRunningJobs() {
     const body = el('div', 'hub-tl__body');
     const title = el('div', 'tb-timeline__title', job.title);
     title.appendChild(el('span', 'tb-badge tb-badge--accent hub-tl__badge', job.state === 'queued' ? '排隊中' : job.percent >= 0 ? `${job.percent}%` : '進行中'));
-    body.append(title, el('div', 'tb-timeline__sub', [t.name, job.detail, jobElapsed(job)].filter(Boolean).join(' · ')));
+    if (jobsStale(t)) title.appendChild(el('span', 'tb-badge tb-badge--warn hub-tl__badge', '資料已過期'));
+    body.append(title, el('div', 'tb-timeline__sub', [t.name, job.detail, jobElapsed(job), jobsStale(t)].filter(Boolean).join(' · ')));
     li.append(el('span', 'tb-timeline__time', time), el('span', 'tb-timeline__dot'), body);
     li.tabIndex = 0;
     li.setAttribute('role', 'link');
@@ -1023,9 +1044,9 @@ function closeHubWindow() {
 
 async function shutdownHub() {
   if (els.dashShutdown.disabled) return;
-  let status = null;
-  try { status = await apiGet('/api/tools'); } catch { /* 查不到就用一般的說明 */ }
-  const own = ((status && status.tools) || state.tools).filter((t) => t.running && t.running.managed);
+  if (askingJobs) return;
+  await freshTools();
+  const own = state.tools.filter((t) => t.running && t.running.managed);
   const stays = own.filter((t) => t.running.keep).map((t) => t.name);
   const stops = own.filter((t) => !t.running.keep);
   const details = ['確定要關閉 Dev-Toolbox Hub？',
@@ -1074,8 +1095,10 @@ async function startTool(id) {
 }
 
 async function stopTool(id) {
-  if (!id || state.busy[id]) return;
+  if (!id || state.busy[id] || askingJobs) return;
+  await freshTools();
   const t = toolById(id) || {};
+  if (!t.running) { await refresh(); return; }   // 重查時發現已經結束
   const external = t.running && !t.running.managed;
   const ok = await confirmDialog(external ? '停止外部啟動的工具' : '停止工具', external
     ? `「${t.name}」是外部啟動的工具（不是由 Hub 開的）。Hub 會先請它自己關閉；沒有回應時，確認在聽 port ${t.running.port} 的行程確實是這個工具，才結束它的行程（pid ${t.running.pid}）。\n\n${interruptNote([t])}`
@@ -1361,6 +1384,7 @@ async function pickVersion(tool, r) {
     if (notesFor === mine) { $('notesTip').textContent = err.message; $('notesTip').classList.add('tb-callout--warn'); $('notesTip').classList.remove('tb-hidden'); btn.disabled = false; }
     return;
   } finally { btn.classList.remove('is-busy'); }
+  if (running) await freshTools();
   if (notesFor !== mine || !notesDialog.open) return;   // 等待時關掉視窗或換看別的工具
   notesDialog.close();
   const older = tool.version && compareVersions(r.version, tool.version) < 0;
@@ -1368,7 +1392,7 @@ async function pickVersion(tool, r) {
   const details = [
     tool.version ? `${name} v${tool.version} → v${offer.version}` : `${name} v${offer.version}`,
     offer.stored ? '本機已有這一版，不用下載。' : packageDetails(offer),
-    running ? `工具會重新啟動。${interruptNote([live])}` : '',
+    running ? `工具會重新啟動。${interruptNote([state.tools.find((t) => t.id === id) || live])}` : '',
     older ? '工具的資料和設定不會跟著退回；新版改過格式的資料，舊版可能讀不到。' : '',
     offer.hold ? '會停在這一版，不再提醒更新。' : '',
   ].filter(Boolean).join('\n\n');
@@ -1465,12 +1489,16 @@ function ensureUpdateCheck(tool) {
 }
 
 async function applyUpdate(tool) {
-  if (!tool || state.busy[tool.id] || !els.confirmBackdrop.classList.contains('tb-hidden')) return;
+  if (!tool || askingJobs || state.busy[tool.id] || !els.confirmBackdrop.classList.contains('tb-hidden')) return;
   const { id, name, version } = tool;
   const check = updateChecks.get(id);
   const update = check?.offer;
   if (!update || check.current !== version || check.expires < Date.now()) { renderAll(); return; }
   const isHub = id === 'dev-toolbox';
+  if (isHub || tool.running) {
+    await freshTools();
+    if (!isHub) tool = state.tools.find((t) => t.id === id) || tool;
+  }
   const running = tool.running;
   if (running && !running.managed) {
     toast('warn', '請先關閉在 Hub 外啟動的工具，再安裝更新。', 7000);

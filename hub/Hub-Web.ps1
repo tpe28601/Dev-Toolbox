@@ -627,7 +627,7 @@ $script:FocusTool = $null
 $script:NotifyMinSeconds = 10      # 成功的工作至少跑這麼久才通知，很快做完的不打擾
 
 function Start-JobWatch {
-    $watch = [hashtable]::Synchronized(@{ targets = @{}; jobs = [hashtable]::Synchronized(@{}); ended = [Collections.ArrayList]::Synchronized((New-Object Collections.ArrayList)); stop = $false })
+    $watch = [hashtable]::Synchronized(@{ targets = @{}; jobs = [hashtable]::Synchronized(@{}); state = [hashtable]::Synchronized(@{}); ask = 0; done = 0; ended = [Collections.ArrayList]::Synchronized((New-Object Collections.ArrayList)); stop = $false })
     $ps = [PowerShell]::Create()
     [void]$ps.AddScript({ param($dir, $w) . (Join-Path $dir 'Tool-Jobs.ps1'); Invoke-JobWatch $w }).AddArgument($PSScriptRoot).AddArgument($watch)
     $script:JobWatch = @{ PS = $ps; Data = $watch; Async = $ps.BeginInvoke() }
@@ -637,6 +637,24 @@ function Get-ActiveJobs([string]$Id) {
     if (-not $script:JobWatch) { return }
     foreach ($j in @($script:JobWatch.Data.jobs[$Id])) { if ($j) { $j } }
 }
+
+# 工作狀態可不可信：ok、retry（剛開始查不到，不到 10 秒）、stale（查不到超過 10 秒，資料是舊的）、
+# unknown（一直查不到）；還沒查過第一次時是空字串
+function Get-JobsInfo([string]$Id) {
+    $s = if ($script:JobWatch) { $script:JobWatch.Data.state[$Id] }
+    if (-not $s) { return [pscustomobject]@{ status = ''; at = 0L } }
+    $status = if ($s.ok) { 'ok' } elseif ([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() - $s.since -lt 10000) { 'retry' } elseif ($s.at) { 'stale' } else { 'unknown' }
+    return [pscustomobject]@{ status = $status; at = [long]$s.at }
+}
+
+# 要求背景立刻重查一輪；Test-JobsFresh 回傳查完了沒（工具都沒回應時最多等 10 秒）
+function Request-JobsFresh {
+    $script:NextWatchStep = [datetime]::MinValue
+    Step-ToolWatch   # 先更新要查的工具清單
+    $script:JobWatch.Data.ask++
+    return @{ Number = $script:JobWatch.Data.ask; Deadline = (Get-Date).AddSeconds(10) }
+}
+function Test-JobsFresh($Ask) { return ($script:JobWatch.Data.done -ge $Ask.Number -or (Get-Date) -gt $Ask.Deadline) }
 
 function Add-HubEvent([string]$Kind, [string]$Status, [string]$ToolId, [string]$Title, [string]$Text) {
     $last = if ($script:EventItems.Count) { [long]$script:EventItems[-1].seq } else { 0L }
@@ -919,6 +937,7 @@ function Get-ToolsView {
             running   = $running
             crash     = $(if (-not $running -and $script:ToolCrashes.ContainsKey($t.Id)) { [pscustomobject]@{ time = $script:ToolCrashes[$t.Id].At; code = $script:ToolCrashes[$t.Id].Code } } else { $null })
             jobs      = $(if ($running -and $script:JobToolIds -contains $t.Id) { , @(Get-ActiveJobs $t.Id) } else { $null })   # $null＝這個工具不會回報
+            jobsInfo  = $(if ($running -and $script:JobToolIds -contains $t.Id) { Get-JobsInfo $t.Id } else { $null })
             uiKit     = $(if ($local) { Get-ToolUiKitVersion $t } else { '' })
         }
     }
@@ -1626,7 +1645,7 @@ function Route-Request($req, $ctx) {
                     ok = $true; id = [string]$script:HubManifest.id; version = [string]$script:HubManifest.version
                     pid = $PID; port = $Port; uptimeSec = [int]((Get-Date) - $script:StartedAt).TotalSeconds
                     # 介面用來判斷伺服器是不是新程式（介面檔更新後、伺服器沒重開時提示）
-                    features = @('cleanup', 'hub-update-status', 'update-progress', 'kit-demo', 'keep-tools', 'show-kit', 'app-window', 'auto-start', 'release-notes', 'tool-versions', 'notify', 'tool-log')
+                    features = @('cleanup', 'hub-update-status', 'update-progress', 'kit-demo', 'keep-tools', 'show-kit', 'app-window', 'auto-start', 'release-notes', 'tool-versions', 'notify', 'tool-log', 'jobs-refresh')
                     uiKit = Get-UiKitVersion (Join-Path $script:KitDir 'ui-kit.css')
                     runFrom = $script:HubRunFrom
                     updateStorage = if ($script:ToolUpdateStore -eq $script:HubLibraryStore) { 'local' } else { 'portable' }
@@ -2012,6 +2031,16 @@ function Route-Request($req, $ctx) {
                 $r = Step-ToolStart $s
                 if ($null -eq $r) { return $false }
                 Send-JsonRaw $c ([pscustomobject]@{ ok = $true; result = $r })
+                return $true
+            } }
+            return
+        }
+        '/api/tools/jobs/refresh' {
+            # 停止、更新、關閉之前用：立刻重查進行中的工作，查完才回應
+            $ctx.Deferred = @{ State = (Request-JobsFresh); Poll = {
+                param($s, $c)
+                if (-not (Test-JobsFresh $s)) { return $false }
+                Send-JsonRaw $c ([pscustomobject]@{ ok = $true; tools = (Get-ToolsView) })
                 return $true
             } }
             return
