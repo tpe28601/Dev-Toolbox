@@ -471,9 +471,10 @@ function Write-ActiveToolVersion([string]$ToolStore, [string]$Version, [string]$
     } else { [IO.File]::Move($pending, $pointer) }
 }
 
-function Install-ToolRelease([string]$Store, $Tool, $Offer, [scriptblock]$BeforeSwitch, [scriptblock]$AfterSwitch, [scriptblock]$Recover, [switch]$SharePython, [switch]$Standalone) {
+function Install-ToolRelease([string]$Store, $Tool, $Offer, [scriptblock]$BeforeSwitch, [scriptblock]$AfterSwitch, [scriptblock]$Recover, [switch]$SharePython, [switch]$Standalone, [switch]$AnyVersion) {
+    # AnyVersion：使用者自己選的版本，可以比目前舊（Hub 的「選版本安裝」）
     $version = ConvertTo-ToolVersion $Offer.version
-    if (-not $script:ToolReleaseRepos.ContainsKey($Tool.Id) -or -not $version -or $version -le (ConvertTo-ToolVersion $Tool.Version)) {
+    if (-not $script:ToolReleaseRepos.ContainsKey($Tool.Id) -or -not $version -or (-not $AnyVersion -and $version -le (ConvertTo-ToolVersion $Tool.Version))) {
         throw '找不到可安裝的新版。'
     }
     $probeId = if ($Offer.bundledDependencies) { 'build-runner' } else { $Tool.Id }
@@ -486,7 +487,7 @@ function Install-ToolRelease([string]$Store, $Tool, $Offer, [scriptblock]$Before
     $stage = Join-Path $toolStore ('.stage-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
     try {
         $previous = Read-ActiveToolVersion $toolStore
-        if ($previous -and (ConvertTo-ToolVersion $previous) -ge $version) { throw '這個工具已更新，請重新檢查版本。' }
+        if (-not $AnyVersion -and $previous -and (ConvertTo-ToolVersion $previous) -ge $version) { throw '這個工具已更新，請重新檢查版本。' }
         [void][IO.Directory]::CreateDirectory($stage)
         $zip = Join-Path $stage 'release.zip'
         $payload = Join-Path $stage 'payload'

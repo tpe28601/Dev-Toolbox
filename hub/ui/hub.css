@@ -654,6 +654,8 @@ button.hub-act-tool { cursor: pointer; }
 .hub-notes__head { margin-bottom: 8px; font-weight: 650; }
 .hub-notes__main .hub-md { flex: 1; min-height: 0; max-height: none; overflow-wrap: anywhere; }
 .hub-notes__main .hub-md:focus-visible { outline: none; box-shadow: var(--tb-focus); }
+.hub-notes__tip { flex: none; margin-top: 12px; font-size: var(--tb-fs-sm); }
+.hub-notes__ver-top .tb-badge { flex: none; }
 .hub-notes__state { padding: var(--tb-space-5) 0; text-align: center; color: var(--tb-muted); }
 @media (max-width: 700px) {
   .hub-notes { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); gap: 12px; height: min(600px, calc(100dvh - 220px)); }

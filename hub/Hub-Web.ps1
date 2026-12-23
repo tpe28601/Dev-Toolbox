@@ -45,6 +45,7 @@ $script:ToolUpdateStore = Get-HubUpdateStore $InstallationRoot $script:HubLibrar
 # library.json 與自訂圖示：有指定 -DataDir 時跟著 DataDir（測試或另一份設定），沒指定時維持原本位置
 $script:HubLibraryDataStore = if ($DataDir) { Get-HubLegacyStore $InstallationRoot $script:DataDir } else { $script:HubLibraryStore }
 $script:ToolUpdateOffers = @{}
+$script:ToolPickOffers = @{}     # 使用者在版本清單選的版本，和一般更新分開記
 $activeHubDir = Resolve-ToolUpdateDir $ToolUpdateStore 'dev-toolbox' $script:HubManifest.version $HubRoot
 if ($activeHubDir -ne $HubRoot) {
     $launch = @{ InstallationRoot = $InstallationRoot; DataDir = $script:DataDir; OpenBrowser = $OpenBrowser; Force = $Force }
@@ -710,13 +711,15 @@ function Get-ToolsView {
         $dataPath = $null
         if ($t.Source -in 'catalog','managed','bundled') { $dataPath = Get-OfficialToolDataPath $t.Id }
         # 「清除資料」只在資料夾真的存在時提供
-        if ($dataPath -and -not [IO.Directory]::Exists($dataPath)) { $dataPath = $null }
+        if (-not $dataPath -or -not [IO.Directory]::Exists($dataPath)) { $dataPath = $null }   # 沒有輸出的函式結果會變成 {}，要明確設成 $null
         $out += [pscustomobject]@{
             id        = $t.Id
             name      = $t.Name
             version   = $t.Version
             installed = $t.Installed
             canUpdate = $local -and $script:OfficialToolNames.Contains($t.Id)
+            held      = [bool]$t.Held                      # 使用者選定、停在這一版（不提醒更新）
+            bundledVersion = [string]$t.BundledVersion     # 工具資料夾內附的版本
             # 官方工具的 GitHub repo（管理工具「⋯」選單的「在 GitHub 查看」）
             repo      = $(if ($script:ToolReleaseRepos.ContainsKey($t.Id)) { [string]$script:ToolReleaseRepos[$t.Id] } else { $null })
             source    = $t.Source
@@ -916,16 +919,21 @@ function Invoke-ToolUpdate($Tool, $Offer, [bool]$RestartConfirmed) {
     if ($running -and -not $RestartConfirmed) { throw '工具已開始執行，請重新檢查更新並確認重新啟動。' }
     $state = @{ stopped = $false }
     $store = if ($Tool.Source -eq 'import') { Get-ImportedToolStore $Tool.ImportPath $id } else { $ToolUpdateStore }
-    return (Install-ToolRelease $store $Tool $Offer {
+    $holdStore = Join-Path $store $id
+    $holdBefore = Read-HeldToolVersion $holdStore
+    $before = {
         if ($running) {
             $proc = $script:ToolProcs[$id].Proc
             # Let update fail if the tool refuses to stop, without force-killing active work.
             [void](Invoke-ToolHttp "$($running.url)/api/shutdown" 'POST' 1500)
-            if (-not $proc.WaitForExit(5000)) { throw '工具尚未停止，更新未套用。' }
+            if (-not $proc.WaitForExit(5000)) { throw '這個工具沒有自己關閉，版本沒有變。請先按「停止」，再試一次。' }
             $script:ToolProcs.Remove($id)
             $state.stopped = $true
         }
-    } {
+        Set-HeldToolVersion $holdStore $(if ($Offer.hold) { $Offer.version } else { '' })
+    }
+    $after = {
+        if ($Offer.pick -and [string](Get-Tools | Where-Object Id -CEQ $id).Version -cne $Offer.version) { throw '切換後讀到的版本不符。' }
         if ($state.stopped) {
             $started = Start-ToolService $id
             $health = Invoke-ToolHttp "$($started.url)/api/health" 'GET' 2000
@@ -935,12 +943,56 @@ function Invoke-ToolUpdate($Tool, $Offer, [bool]$RestartConfirmed) {
                 if (-not $proc.WaitForExit(2000)) {
                     & taskkill.exe /T /F /PID $proc.Id 2>&1 | Out-Null
                 }
-                throw '新版未通過健康檢查。'
+                throw $(if ($Offer.pick) { '選定的版本未通過健康檢查。' } else { '新版未通過健康檢查。' })
             }
         }
-    } {
+    }
+    $recover = {
+        Set-HeldToolVersion $holdStore $holdBefore
         if ($state.stopped) { Start-ToolService $id | Out-Null }
-    } -SharePython:($Tool.Source -eq 'managed'))
+    }
+    if ($Offer.stored) { return (Switch-StoredTool $store $Tool $Offer $before $after $recover) }
+    return (Install-ToolRelease $store $Tool $Offer $before $after $recover -SharePython:($Tool.Source -eq 'managed') -AnyVersion:([bool]$Offer.pick))
+}
+
+# 切換到本機已有的版本（不下載）。bundled：改回工具資料夾內附的版本，只要拿掉版本指標。
+function Switch-StoredTool([string]$Store, $Tool, $Offer, [scriptblock]$BeforeSwitch, [scriptblock]$AfterSwitch, [scriptblock]$Recover) {
+    $toolStore = Join-Path $Store $Tool.Id
+    [void][IO.Directory]::CreateDirectory($toolStore)
+    $lock = [IO.File]::Open((Join-Path $toolStore 'update.lock'), 'OpenOrCreate', 'ReadWrite', 'None')
+    $stage = Join-Path $toolStore ('.stage-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+    try {
+        if (-not $Offer.bundled -and -not (Test-StoredToolVersion $toolStore $Tool.Id $Offer.version)) { throw '本機的這個版本已經不在或不完整，請重新選擇。' }
+        $previous = Read-ActiveToolVersion $toolStore
+        [void][IO.Directory]::CreateDirectory($stage)
+        try {
+            & $BeforeSwitch
+            Write-ActiveToolVersion $toolStore $(if ($Offer.bundled) { '' } else { $Offer.version }) $stage
+            & $AfterSwitch
+        } catch {
+            $failure = $_
+            Write-ActiveToolVersion $toolStore $previous $stage
+            try { & $Recover } catch { throw "$($failure.Exception.Message) 已改回原本的版本，但重新啟動失敗：$($_.Exception.Message)" }
+            throw $failure
+        }
+        return [pscustomobject]@{ version = $Offer.version }
+    } finally {
+        try { if ([IO.Directory]::Exists($stage)) { [IO.Directory]::Delete($stage, $true) } } catch { }
+        $lock.Dispose()
+    }
+}
+
+# 資料格式升級過、舊版打不開的界線：目前版本（或留在本機的資料）已經過了這一版，就不能裝更早的版本
+$script:ToolDataFloor = @{
+    'kvm-scope' = @{ version = '0.8.0'; reason = '0.8.0 升級了記憶資料庫，更早的版本打不開升級後的資料，所以不能退回。' }
+}
+function Get-ToolVersionBlock($Tool, [string]$Version) {
+    $floor = $script:ToolDataFloor[$Tool.Id]
+    if (-not $floor -or (ConvertTo-ToolVersion $Version) -ge [version]$floor.version) { return '' }
+    $current = ConvertTo-ToolVersion $Tool.Version
+    if ($current) { if ($current -ge [version]$floor.version) { return $floor.reason }; return '' }
+    if (Get-OfficialToolDataPath $Tool.Id) { return $floor.reason }
+    return ''
 }
 
 function Update-ToolLibrary($Body) {
@@ -1210,6 +1262,25 @@ function Get-ReleaseHistory($Releases) {
     return @($rows | Sort-Object sort -Descending | Select-Object version, date, notes, page)
 }
 
+# 這一版有沒有 Hub 能安裝的套件（只看附件清單；細節在選定後由 Select-ToolRelease 檢查）
+function Test-ReleasePackage($Release, [string]$Id, [string]$Version) {
+    $assets = @($Release.assets | Where-Object { $_.state -eq 'uploaded' })
+    if (@($assets | Where-Object { $_.name -ceq "$Id-$Version.update.json" }).Count) { return $true }
+    return [bool]@($assets | Where-Object { $_.name -ceq "$Id-$Version.zip" -and $_.label -cmatch '^min-hub=' }).Count
+}
+
+# 只抓一個 Release 的 manifest（背景；不算 GitHub API 次數）
+function Start-ManifestFetch($Asset, [string]$Url) {
+    $ps = [PowerShell]::Create()
+    [void]$ps.AddScript({
+        param($dir, $asset, $url)
+        [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+        . (Join-Path $dir 'Tool-Updates.ps1')
+        return @{ manifest = (Read-ToolReleaseManifest $asset $url) }
+    }).AddArgument($PSScriptRoot).AddArgument($Asset).AddArgument($Url)
+    return @{ PS = $ps; Async = $ps.BeginInvoke() }
+}
+
 function Get-GitHubLimitMessage {
     $at = if ($script:GitHubBlockedUntil) { "，約 $($script:GitHubBlockedUntil.ToString('HH:mm')) 後恢復。" } else { '，請稍後再試。' }
     return "GitHub 查詢次數已達上限（未登入每小時 60 次）$at"
@@ -1348,13 +1419,19 @@ function Start-UpdateJob($Tool, $Offer, [string]$Kind, [bool]$Restart) {
         Path = $path; PS = $ps; Async = $ps.BeginInvoke(); Progress = $progress; State = 'running'; Result = $null; Error = '' }
 }
 
+function Install-CatalogTool($Tool, $Offer) {
+    $holdStore = Join-Path $ToolUpdateStore $Tool.Id
+    $hold = if ($Offer.hold) { [string]$Offer.version } else { '' }
+    return (Install-ToolRelease $ToolUpdateStore $Tool $Offer {} { Set-HeldToolVersion $holdStore $hold } { Set-HeldToolVersion $holdStore '' } -SharePython -AnyVersion:([bool]$Offer.pick))
+}
+
 function Complete-UpdateJob($j) {
     $offer = if ($j.Offer -is [hashtable]) { $j.Offer.Clone() } else { $j.Offer.PSObject.Copy() }
     if ($offer -is [hashtable]) { $offer.preparedZip = $j.Path }
     else { $offer | Add-Member -NotePropertyName preparedZip -NotePropertyValue $j.Path -Force }
     switch ($j.Kind) {
         'hub' { return (Invoke-HubUpdate $j.Tool $offer) }
-        'catalog' { return (Install-ToolRelease $ToolUpdateStore $j.Tool $offer {} {} {} -SharePython) }
+        'catalog' { return (Install-CatalogTool $j.Tool $offer) }
         default { return (Invoke-ToolUpdate $j.Tool $offer $j.Restart) }
     }
 }
@@ -1453,7 +1530,7 @@ function Route-Request($req, $ctx) {
                     ok = $true; id = [string]$script:HubManifest.id; version = [string]$script:HubManifest.version
                     pid = $PID; port = $Port; uptimeSec = [int]((Get-Date) - $script:StartedAt).TotalSeconds
                     # 介面用來判斷伺服器是不是新程式（介面檔更新後、伺服器沒重開時提示）
-                    features = @('cleanup', 'hub-update-status', 'update-progress', 'kit-demo', 'keep-tools', 'show-kit', 'release-notes')
+                    features = @('cleanup', 'hub-update-status', 'update-progress', 'kit-demo', 'keep-tools', 'show-kit', 'release-notes', 'tool-versions')
                     uiKit = Get-UiKitVersion (Join-Path $script:KitDir 'ui-kit.css')
                     runFrom = $script:HubRunFrom
                     updateStorage = if ($script:ToolUpdateStore -eq $script:HubLibraryStore) { 'local' } else { 'portable' }
@@ -1703,7 +1780,17 @@ function Route-Request($req, $ctx) {
                 $t = $st.Tool
                 $store = if ($t.Source -eq 'import') { Get-ImportedToolStore $t.ImportPath $t.Id } else { $ToolUpdateStore }
                 if ($st.List) {
-                    Send-JsonRaw $c @{ ok = $true; status = 'list'; releases = @(Get-ReleaseHistory $releases) }
+                    $rows = @(Get-ReleaseHistory $releases)
+                    if ($t.Id -cne 'dev-toolbox') {
+                        $toolStore = Join-Path $store $t.Id
+                        foreach ($row in $rows) {
+                            $rel = @($releases | Where-Object { $_.tag_name -ceq "v$($row.version)" })[0]
+                            $row | Add-Member -NotePropertyName installable -NotePropertyValue ([bool](Test-ReleasePackage $rel $t.Id $row.version))
+                            $row | Add-Member -NotePropertyName stored -NotePropertyValue ([bool]($t.Installed -and (Test-StoredToolVersion $toolStore $t.Id $row.version)))
+                            $row | Add-Member -NotePropertyName blocked -NotePropertyValue (Get-ToolVersionBlock $t $row.version)
+                        }
+                    }
+                    Send-JsonRaw $c @{ ok = $true; status = 'list'; releases = $rows }
                     return $true
                 }
                 $offer = Select-ToolRelease $t $st.Repo $script:HubManifest.version $releases -LocalPython { param($id,$abi) Find-CompatibleToolPython $id $abi $store }
@@ -1721,17 +1808,79 @@ function Route-Request($req, $ctx) {
             } }
             return
         }
+        '/api/tools/update/pick' {
+            # 選定一個版本：回傳套件資訊給確認視窗，之後用 apply 帶 pick 安裝。
+            # stored 表示本機已有（或是資料夾內附的版本），切換時不用下載。
+            $b = Read-JsonBody $req
+            $t = Get-UpdatableTool ([string]$b.id)
+            if ($t.Id -ceq 'dev-toolbox') { throw 'Hub 本身不提供選版本安裝。' }
+            $script:ToolPickOffers.Remove($t.Id)
+            $text = [string]$b.version
+            $version = ConvertTo-ToolVersion $text
+            if (-not $version) { throw '版本號不正確。' }
+            if ($text -ceq $t.Version) { throw '目前就是這個版本。' }
+            $blocked = Get-ToolVersionBlock $t $text
+            if ($blocked) { throw @{ code = 'VERSION_BLOCKED'; message = $blocked } }
+            $repo = $script:ToolReleaseRepos[$t.Id]
+            $cache = $script:ReleaseCache[$repo]
+            $history = if ($cache) { @(Get-ReleaseHistory $cache.Releases) } else { @() }
+            $row = @($history | Where-Object { $_.version -ceq $text })[0]
+            $store = if ($t.Installed) { $t.Store } else { $ToolUpdateStore }
+            $bundled = $t.Installed -and $text -ceq $t.BundledVersion
+            # 不是最新版（或比內附版舊）就停在這一版，不再提醒更新；改回內附版不用停
+            $hold = -not $bundled -and (-not $history.Count -or $version -lt [version]$history[0].version -or
+                ($t.BundledVersion -and $version -lt (ConvertTo-ToolVersion $t.BundledVersion)))
+            $save = {
+                param($offer, $tool, $hold)
+                foreach ($p in @{ pick = $true; hold = [bool]$hold }.GetEnumerator()) { $offer | Add-Member -NotePropertyName $p.Key -NotePropertyValue $p.Value -Force }
+                $script:ToolPickOffers[$tool.Id] = @{ offer = $offer; current = $tool.Version; expires = (Get-Date).AddMinutes(10) }
+                @{ version = $offer.version; variant = $offer.variant; size = $offer.size; page = $offer.page
+                    stored = [bool]$offer.stored; bundled = [bool]$offer.bundled; hold = [bool]$hold }
+            }
+            if ($bundled -or ($t.Installed -and (Test-StoredToolVersion (Join-Path $store $t.Id) $t.Id $text))) {
+                $offer = [pscustomobject]@{ version = $text; variant = ''; size = 0; page = [string]$row.page; stored = $true; bundled = [bool]$bundled }
+                Send-JsonRaw $ctx @{ ok = $true; offer = (& $save $offer $t $hold) }
+                return
+            }
+            if (-not $row) { throw '找不到這個版本，請重新打開版本清單。' }
+            $release = @($cache.Releases | Where-Object { $_.tag_name -ceq "v$text" })[0]
+            $name = "$($t.Id)-$text.update.json"
+            $url = "https://github.com/$repo/releases/download/v$text/$name"
+            $asset = @($release.assets | Where-Object { $_.name -ceq $name -and $_.state -eq 'uploaded' })
+            $job = if ($asset.Count -eq 1 -and $script:ToolManifestCache[$url] -isnot [pscustomobject]) { Start-ManifestFetch $asset[0] $url }
+            $ctx.Deferred = @{ State = @{ Tool = $t; Repo = $repo; Release = $release; Url = $url; Job = $job; Store = $store; Hold = $hold; Save = $save }; Poll = {
+                param($st, $c)
+                if ($st.Job) {
+                    $res = Step-BackgroundRest $st.Job
+                    if ($null -eq $res) { return $false }
+                    $m = ($res.Data | Select-Object -Last 1).manifest
+                    if ($m -isnot [pscustomobject]) { throw '下載這個版本的安裝資訊失敗，請稍後再試。' }
+                    $script:ToolManifestCache[$st.Url] = $m
+                    Save-ReleaseCache
+                }
+                # 挑套件的規則和更新相同，只是把目前版本當成 0.0.0，而且只給選定的這一個 Release
+                $probe = $st.Tool.PSObject.Copy()
+                if ($probe.Version) { $probe.Version = '0.0.0' }
+                $store = $st.Store
+                $offer = Select-ToolRelease $probe $st.Repo $script:HubManifest.version @($st.Release) -LocalPython { param($id,$abi) Find-CompatibleToolPython $id $abi $store }
+                if (-not $offer) { throw '這個版本沒有能在這台電腦安裝的套件。' }
+                Send-JsonRaw $c @{ ok = $true; offer = (& $st.Save $offer $st.Tool $st.Hold) }
+                return $true
+            } }
+            return
+        }
         '/api/tools/update/apply' {
             $b = Read-JsonBody $req
             $t = Get-UpdatableTool ([string]$b.id)
-            $checked = $script:ToolUpdateOffers[$t.Id]
+            $offers = if ($b.pick -is [bool] -and $b.pick) { $script:ToolPickOffers } else { $script:ToolUpdateOffers }
+            $checked = $offers[$t.Id]
             if (-not $checked -or $checked.current -cne $t.Version -or
                 $checked.offer.version -cne [string]$b.version -or $checked.expires -lt (Get-Date)) {
                 throw @{ code = 'UPDATE_EXPIRED'; message = '請重新檢查更新後再安裝。' }
             }
             # 新介面帶 async：下載在背景、回傳工作 id，畫面輪詢 /api/tools/update/progress 顯示進度；
             # 沒帶 async（舊介面）維持原本的同步行為
-            if ($b.async -is [bool] -and $b.async) {
+            if ($b.async -is [bool] -and $b.async -and -not $checked.offer.stored) {
                 $busy = Get-UpdateJobView
                 if ($busy -and $busy.state -eq 'running') { throw @{ code = 'UPDATE_BUSY'; message = '另一個安裝或更新正在進行中，請等它完成。' } }
                 $kind = if ($t.Id -eq 'dev-toolbox') { 'hub' } elseif ($t.Source -eq 'catalog') { 'catalog' } else { 'tool' }
@@ -1742,17 +1891,19 @@ function Route-Request($req, $ctx) {
                     if ($running -and -not $running.managed) { throw '請先關閉在 Hub 外啟動的工具，再重新更新。' }
                     if ($running -and -not $restart) { throw '工具已開始執行，請重新檢查更新並確認重新啟動。' }
                 }
-                $script:ToolUpdateOffers.Remove($t.Id)
+                $offers.Remove($t.Id)
                 Start-UpdateJob $t $checked.offer $kind $restart
                 Send-JsonRaw $ctx ([pscustomobject]@{ ok = $true; job = (Get-UpdateJobView) })
                 return
             }
-            $script:ToolUpdateOffers.Remove($t.Id)
+            $offers.Remove($t.Id)
+            $busy = Get-UpdateJobView
+            if ($busy -and $busy.state -eq 'running') { throw @{ code = 'UPDATE_BUSY'; message = '另一個安裝或更新正在進行中，請等它完成。' } }
             if ($t.Id -eq 'dev-toolbox') {
                 if ($b.restart -isnot [bool] -or -not $b.restart) { throw '請確認重新啟動 Hub。' }
                 $result = Invoke-HubUpdate $t $checked.offer
             } elseif ($t.Source -eq 'catalog') {
-                $result = Install-ToolRelease $ToolUpdateStore $t $checked.offer {} {} {} -SharePython
+                $result = Install-CatalogTool $t $checked.offer
             } else {
                 $result = Invoke-ToolUpdate $t $checked.offer ($b.restart -is [bool] -and $b.restart)
             }

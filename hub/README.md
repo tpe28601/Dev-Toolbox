@@ -29,7 +29,7 @@ Dev-Toolbox Hub：本機工具主控台（只綁 127.0.0.1）。
 
 - `GET /api/health`（含 `uiKit` 版本、`features`）、`GET /api/info`、`GET /api/tools`（每個工具含 `uiKit`）、`GET /api/settings`、`GET /api/python`
 - `POST /api/tools/start`、`POST /api/tools/stop`（需 `X-Toolbox-Request: 1` + JSON）
-- `POST /api/tools/update/check`（`id`）、`POST /api/tools/update/apply`（`id`、`version`、`restart`）
+- `POST /api/tools/update/check`（`id`；`list: true` 回傳各版的更新說明與能不能安裝）、`POST /api/tools/update/pick`（`id`、`version`，選定一個版本）、`POST /api/tools/update/apply`（`id`、`version`、`restart`；安裝選定的版本時帶 `pick: true`）
 - `POST /api/tools/library`（安裝清單的匯入、連結及顯示設定）、`POST /api/tools/folder`（選取本機資料夾）
 - `POST /api/settings`、`POST /api/python/check`、`POST /api/shutdown`
 - `POST /api/cleanup/preview`、`POST /api/cleanup/execute`（`confirm`、`permanent`、`items: [{ id, version }]`）、`GET /api/cleanup/status`（背景執行，回傳進度與結果）
@@ -45,6 +45,14 @@ Hub 和 `Run-Hub.bat` 使用原啟動資料夾底下的 `updates\`。由 Hub 管
 Hub 的設定、自訂連結、圖示、匯入清單和工具資料仍在使用者的資料目錄。Hub 以 `.dev-toolbox-id` 在同一帳號內找回原有的清單和圖示。請保留它以便在原帳號延續設定。
 
 從舊版升級後，請先從原位置重開一次 Hub。程式會複製已啟用的版本及其共用 Python 到 `updates\`，保留本機舊目錄。無法寫入、仍在更新或遷移失敗時，會繼續使用舊更新位置。Git checkout 請先更新原資料夾的程式碼。舊版獨立工具的原始啟動程式仍查找舊位置時，從新版 ZIP 將 `Standalone-Update.ps1` 和 `Tool-Updates.ps1` 更新到原工具目錄，再啟動一次完成遷移。
+
+### 選版本安裝與退回舊版
+
+管理工具的「更新說明」視窗可以選任何一個有安裝套件的正式版。本機已有的版本直接切換，不重新下載；選工具資料夾內附的版本時只移除 `active.txt`。
+
+- 選了比最新版（或內附版）舊的版本，`updates\<id>\pinned.txt` 會記下版本，和 `active.txt` 相同時才有效。Hub 會停在這一版、不提醒更新，即使它比內附版舊也照用。工具自己的啟動檔不讀 `pinned.txt`，仍會開內附版。
+- 工具在執行時先請它自己關閉，再切換並重啟；沒有自己關閉就不切換，啟動檢查失敗會改回原本的版本。
+- 資料格式升級過、舊版打不開的界線寫在 `Hub-Web.ps1` 的 `$script:ToolDataFloor`，越過界線後不能再裝更早的版本。工具下次有這類改動時要在這裡加一筆。
 
 ### 清理舊版檔案
 

@@ -77,7 +77,7 @@ function Get-ToolCleanupProduct([string]$Store, [string]$Id, [string[]]$ProcessT
     $skipped = New-Object System.Collections.Generic.List[object]
     foreach ($e in ([IO.DirectoryInfo]::new($toolStore)).GetFileSystemInfos()) {
         if ($e -isnot [IO.DirectoryInfo]) {
-            if ($e.Name -notin @('active.txt', 'update.lock')) { $skipped.Add((New-CleanupEntry $e.Name $e.FullName $e.Length '不明檔案，保留')) }
+            if ($e.Name -notin @('active.txt', 'pinned.txt', 'update.lock')) { $skipped.Add((New-CleanupEntry $e.Name $e.FullName $e.Length '不明檔案，保留')) }
             continue
         }
         if ($e.Attributes -band [IO.FileAttributes]::ReparsePoint) { $skipped.Add((New-CleanupEntry $e.Name $e.FullName 0 '連結（junction），不跟隨')); continue }
@@ -104,7 +104,7 @@ function Get-ToolCleanupProduct([string]$Store, [string]$Id, [string[]]$ProcessT
     $r.current = New-CleanupEntry $current.Name $current.Path $current.Bytes ''
     $cleanable = New-Object System.Collections.Generic.List[object]
     foreach ($x in @($valid | Sort-Object V -Descending)) {
-        if ($x.V -gt $active) { $skipped.Add((New-CleanupEntry $x.Name $x.Path $x.Bytes '比目前版新（可能正在安裝），保留')); continue }
+        if ($x.V -gt $active) { $skipped.Add((New-CleanupEntry $x.Name $x.Path $x.Bytes '比目前版新（可能正在安裝，或是退回前的版本），保留')); continue }
         if ($x.V -eq $active) { continue }
         if (-not $r.retained) { $r.retained = New-CleanupEntry $x.Name $x.Path $x.Bytes ''; continue }
         if (Test-HubDirInUse $x.Path $ProcessText) { $skipped.Add((New-CleanupEntry $x.Name $x.Path $x.Bytes '有程序正在使用這個版本，保留')); continue }

@@ -1025,9 +1025,10 @@ $('checkTools').addEventListener('click', async () => {
     const checks = tools.map((t) => ensureUpdateCheck(t));
     await Promise.all(checks.map((c) => c.done));
     const failed = checks.filter((c) => c.status === 'error');
+    const held = tools.filter((t) => t.held).length;
     const found = checks.filter((c) => c.offer).length;
     if (failed.length) toast('warn', `${failed.length} 個工具查不到：${failed[0].message || '無法連到 GitHub'}`, 7000);
-    else toast('ok', found ? `有 ${found} 個工具可以更新。` : '都是最新版。');
+    else toast('ok', found ? `有 ${found} 個工具可以更新。` : held ? `沒有要更新的工具（${held} 個停在選定的版本）。` : '都是最新版。');
   } finally {
     button.disabled = false;
     button.classList.remove('is-busy');
@@ -1118,8 +1119,9 @@ let notesFor = null;
 async function showNotes(tool) {
   if (!hasFeature('release-notes')) { toast('warn', RESTART_MSG, 7000); return; }
   const mine = notesFor = { tool };
-  $('notesTitle').textContent = `${tool.name}：更新說明`;
-  $('notesSub').textContent = tool.version ? `目前安裝 v${tool.version}` : '尚未安裝';
+  const canPick = tool.id !== 'dev-toolbox' && hasFeature('tool-versions');
+  $('notesTitle').textContent = `${tool.name}：${canPick ? '版本與更新說明' : '更新說明'}`;
+  $('notesSub').textContent = tool.version ? `目前安裝 v${tool.version}${tool.held ? '（停在這一版，不提醒更新）' : ''}` : '尚未安裝';
   const known = releaseLists.get(tool.id);
   if (known && known.error) known.expires = 0;   // 上次失敗：打開視窗就再試一次
   const entry = ensureReleases(tool);
@@ -1128,6 +1130,7 @@ async function showNotes(tool) {
     $('notesState').classList.toggle('tb-hidden', !text);
     $('notesBody').classList.toggle('tb-hidden', Boolean(text));
     $('notesLink').classList.toggle('tb-hidden', Boolean(text));
+    if (text) $('notesApply').classList.add('tb-hidden');
   };
   setState(entry.releases && entry.releases.length ? '' : '讀取中…');
   if (entry.releases && entry.releases.length) paintNotes(tool, entry.releases);
@@ -1140,7 +1143,86 @@ async function showNotes(tool) {
   setState('');
   if (!had) paintNotes(tool, entry.releases);
 }
-function paintNotes(tool, releases) {
+// 視窗下方的按鈕：依選的版本決定安裝、更新到、退回、切換或不能裝
+function paintPick(tool, r) {
+  const btn = $('notesApply'), tip = $('notesTip');
+  const usable = tool.id !== 'dev-toolbox' && hasFeature('tool-versions');
+  btn.classList.toggle('tb-hidden', !usable);
+  tip.classList.add('tb-hidden');
+  tip.classList.remove('tb-callout--warn');
+  if (!usable) return;
+  const setTip = (text, warn) => { tip.textContent = text; tip.classList.toggle('tb-callout--warn', Boolean(warn)); tip.classList.toggle('tb-hidden', !text); };
+  const current = r.version === tool.version;
+  const older = tool.version && compareVersions(r.version, tool.version) < 0;
+  btn.disabled = current || Boolean(r.blocked) || !(r.installable || r.stored || r.bundled) || Boolean(state.busy[tool.id]);
+  btn.textContent = current ? '目前版本' : r.blocked ? '不能退回' : r.bundled ? `改回 v${r.version}` : !(r.installable || r.stored) ? '沒有安裝套件'
+    : !tool.version ? `安裝 v${r.version}` : older ? `退回 v${r.version}` : `更新到 v${r.version}`;
+  btn.onclick = () => pickVersion(tool, r);
+  if (current) return;
+  if (r.blocked) setTip(r.blocked, true);
+  else if (r.bundled) setTip('這是工具資料夾裡原本的版本，不用下載。');
+  else if (!(r.installable || r.stored)) setTip('這一版發布時沒有附 Hub 能安裝的套件。', true);
+  else if (older) setTip('退回後會停在這一版，不再提醒更新；要更新時再從這裡選新版。工具的資料和設定不會跟著退回。');
+}
+
+function compareVersions(a, b) {
+  const x = a.split('.').map(Number), y = b.split('.').map(Number);
+  for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] - y[i];
+  return 0;
+}
+
+async function pickVersion(tool, r) {
+  const live = state.tools.find((t) => t.id === tool.id);
+  if (!live || state.busy[tool.id]) return;
+  const { id, name } = tool;
+  const running = live.running;
+  if (running && !running.managed) { toast('warn', '請先關閉在 Hub 外啟動的工具，再換版本。', 7000); return; }
+  const btn = $('notesApply'), mine = notesFor;
+  btn.disabled = true;
+  btn.classList.add('is-busy');
+  let offer;
+  try { ({ offer } = await apiPost('/api/tools/update/pick', { id, version: r.version })); }
+  catch (err) {
+    if (notesFor === mine) { $('notesTip').textContent = err.message; $('notesTip').classList.add('tb-callout--warn'); $('notesTip').classList.remove('tb-hidden'); btn.disabled = false; }
+    return;
+  } finally { btn.classList.remove('is-busy'); }
+  if (notesFor !== mine || !notesDialog.open) return;   // 等待時關掉視窗或換看別的工具
+  notesDialog.close();
+  const older = tool.version && compareVersions(r.version, tool.version) < 0;
+  const verb = !tool.version ? '安裝' : older ? '退回' : '更新';
+  const details = [
+    tool.version ? `${name} v${tool.version} → v${offer.version}` : `${name} v${offer.version}`,
+    offer.stored ? '本機已有這一版，不用下載。' : packageDetails(offer),
+    running ? '工具會重新啟動，進行中的工作會被中斷。' : '',
+    older ? '工具的資料和設定不會跟著退回；新版改過格式的資料，舊版可能讀不到。' : '',
+    offer.hold ? '會停在這一版，不再提醒更新。' : '',
+  ].filter(Boolean).join('\n\n');
+  if (!await confirmDialog(`${verb} ${name}`, details, { label: offer.stored ? '切換版本' : '下載並安裝', icon: older ? 'history' : 'download' })) return;
+  state.busy[id] = 'update';
+  renderAll();
+  try {
+    const { result } = await downloadAndInstall(name, { id, version: offer.version, pick: true, restart: Boolean(running) });
+    destroyFrame(id);
+    toast('ok', `${name} 已${verb === '更新' ? '更新至' : verb === '退回' ? '退回' : '安裝'} v${result.version}。`);
+  } catch (err) {
+    toast('danger', `${name} ${verb}失敗：${err.message}`, 7000);
+  } finally {
+    updateChecks.delete(id);
+    releaseLists.delete(id);
+    delete state.busy[id];
+    await refresh();
+    renderAll();
+  }
+}
+
+function paintNotes(tool, list) {
+  // 資料夾內附的版本：標出來；不在 GitHub 清單上（還沒發布）也要能改回去
+  const own = tool.source === 'bundled' || tool.source === 'import' ? tool.bundledVersion : '';
+  const releases = list.map((r) => ({ ...r, bundled: r.version === own }));
+  if (own && own !== tool.version && !releases.some((r) => r.bundled)) {
+    releases.push({ version: own, date: '', notes: '工具資料夾裡的版本，GitHub 上沒有這一版的說明。', page: '', bundled: true });
+    releases.sort((a, b) => compareVersions(b.version, a.version));
+  }
   const pick = (r) => {
     $('notesList').querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.version === r.version)));
     $('notesHead').textContent = `v${r.version} 的更新說明`;
@@ -1148,6 +1230,7 @@ function paintNotes(tool, releases) {
     $('notesText').scrollTop = 0;
     $('notesLink').classList.toggle('tb-hidden', !r.page);
     if (r.page) $('notesLink').href = r.page;
+    paintPick(tool, r);
   };
   $('notesList').replaceChildren(...releases.map((r, i) => {
     const b = el('button', 'hub-notes__ver');
@@ -1157,6 +1240,8 @@ function paintNotes(tool, releases) {
     top.append(el('strong', '', 'v' + r.version));
     if (r.version === tool.version) top.append(el('span', 'tb-badge tb-badge--ok', '目前'));
     else if (i === 0) top.append(el('span', 'tb-badge tb-badge--accent', '最新'));
+    if (r.version !== tool.version && r.bundled) top.append(el('span', 'tb-badge', '內附'));
+    else if (r.version !== tool.version && r.stored) top.append(el('span', 'tb-badge', '本機已有'));
     b.append(top, el('small', '', fmtReleaseDate(r.date)));
     b.addEventListener('click', () => pick(r));
     return b;
@@ -1185,7 +1270,7 @@ function ensureUpdateCheck(tool) {
     check = { current: tool.version, pending: true, force: Boolean(check && check.force) };
     updateChecks.set(tool.id, check);
     check.done = apiPost('/api/tools/update/check', { id: tool.id, force: Boolean(check.force) }).then(({ update, status, message, runFrom }) => {
-      check.offer = update;
+      check.offer = tool.held ? null : update;   // 使用者選定要停在這一版：不提醒更新
       // 新伺服器回 status（available／latest／error）；舊伺服器沒有，就用有沒有 update 判斷
       check.status = status || (update ? 'available' : 'latest');
       check.message = message || '';
@@ -1634,8 +1719,8 @@ function openLink(t) {
 }
 
 function renderLibrary() {
-  const rows = state.tools.map(({ id, name, source, hidden, version, desc, url, path, dataPath, icon, error, web, cli, installed, canUpdate, repo }) =>
-    ({ id, name, source, hidden, version, desc, url, path, dataPath, icon, error, web, cli, installed, canUpdate, repo }));
+  const rows = state.tools.map(({ id, name, source, hidden, version, held, desc, url, path, dataPath, icon, error, web, cli, installed, canUpdate, repo }) =>
+    ({ id, name, source, hidden, version, held, desc, url, path, dataPath, icon, error, web, cli, installed, canUpdate, repo }));
   // 已安裝、可更新的官方工具：檢查有沒有新版（共用工具頁的快取），有就在列上顯示「更新」
   for (const t of state.tools) if (t.installed && t.canUpdate) ensureUpdateCheck(t);
   const offers = rows.map((t) => updateChecks.get(t.id)?.offer?.version || '');
@@ -1662,7 +1747,7 @@ function renderLibrary() {
       glyph.setAttribute('aria-hidden', 'true');
       const info = el('div', 'hub-library-info');
       const category = { import: '本機匯入', link: '網站連結', catalog: '官方工具', managed: '官方工具', bundled: '本機工具' }[t.source];
-      info.append(el('strong', '', t.name), el('div', 'tb-muted', [category, t.version && 'v' + t.version].filter(Boolean).join(' · ')));
+      info.append(el('strong', '', t.name), el('div', 'tb-muted', [category, t.version && 'v' + t.version, t.held && '停在這一版'].filter(Boolean).join(' · ')));
       if (t.error && t.source !== 'catalog') info.append(el('div', 'hub-library-error', t.error));
       if (t.desc || t.path || t.url) info.append(el('div', 'tb-muted', [t.desc, t.path || t.url].filter(Boolean).join(' · ')));
       // 每列固定五格：[更新] [顯示在 Hub] [更新說明] [主要操作] [⋯ 更多]，上下對齊；用不到的格子留空
@@ -1729,6 +1814,7 @@ function renderLibrary() {
         }
       }
       // 官方工具：說明文件、回報問題、在 GitHub 查看（放在一般操作之後、刪除類操作之前）
+      if (DOC_PAGES[t.id] && hasFeature('tool-versions')) more.push([t.installed ? '選擇版本…' : '選擇版本安裝…', 'layers', () => showNotes(state.tools.find((x) => x.id === t.id) || t), false]);
       if (DOC_PAGES[t.id]) more.push(['說明文件', 'book-open', () => openExternal(DOCS_URL + DOC_PAGES[t.id]), false, true]);
       if (/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/.test(t.repo || '')) {
         more.push(['回報問題', 'bug', () => openExternal(`https://github.com/${t.repo}/issues/new`), false, true]);

@@ -175,15 +175,65 @@ function Get-ImportedToolStore([string]$Path, [string]$Id) {
     return (Get-PortableUpdateStore $Path $legacy $Id $updater)
 }
 
+# ---------------- 使用者選定的版本（選版本安裝、退回舊版） ----------------
+# <更新儲存區>\<id>\pinned.txt 記下使用者選定、要停住的版本；和 active.txt 相同才算數，
+# 之後照一般方式更新時 active.txt 會變，停住就自動失效。
+function Read-HeldToolVersion([string]$ToolStore) {
+    try {
+        $path = Join-Path $ToolStore 'pinned.txt'
+        if (-not [IO.File]::Exists($path)) { return }
+        $held = [IO.File]::ReadAllText($path).Trim()
+        if ($held -and $held -ceq (Read-ActiveToolVersion $ToolStore)) { return $held }
+    } catch { }
+}
+
+function Set-HeldToolVersion([string]$ToolStore, [string]$Version) {
+    $path = Join-Path $ToolStore 'pinned.txt'
+    if ($Version) { [IO.File]::WriteAllText($path, $Version) } else { [IO.File]::Delete($path) }
+}
+
+function Test-StoredToolVersion([string]$ToolStore, [string]$Id, [string]$Version) {
+    # 儲存區裡已有這一版而且能用（套件內容相符；輕量版要找得到它用的 Python）
+    try {
+        $dir = Join-Path $ToolStore $Version
+        $m = [IO.File]::ReadAllText((Join-Path $dir 'tool.json')) | ConvertFrom-Json
+        if ($m.id -cne $Id -or $m.version -cne $Version) { return $false }
+        if ([IO.File]::Exists((Join-Path $dir '.hub-python')) -and -not (Read-InstalledToolPython $dir)) { return $false }
+        return $true
+    } catch { return $false }
+}
+
+# Resolve-ToolUpdateDir 只認比內附版新的版本；使用者選定的版本即使比內附版舊也要用
+function Resolve-HubToolDir([string]$Store, [string]$Id, [string]$BundledVersion, [string]$BundledDir) {
+    $dir = Resolve-ToolUpdateDir $Store $Id $BundledVersion $BundledDir
+    if ($dir -ne $BundledDir -or -not $script:ToolReleaseRepos.ContainsKey($Id)) { return $dir }
+    $toolStore = Join-Path $Store $Id
+    $held = Read-HeldToolVersion $toolStore
+    $version = ConvertTo-ToolVersion $held
+    $bundled = ConvertTo-ToolVersion $BundledVersion
+    if ($version -and $bundled -and $version -lt $bundled -and (Test-StoredToolVersion $toolStore $Id $held)) { return (Join-Path $toolStore $held) }
+    return $BundledDir
+}
+
+function Add-ToolVersionInfo($Tool, [string]$Store, [string]$BundledVersion) {
+    $Tool | Add-Member -NotePropertyName Store -NotePropertyValue $Store
+    $Tool | Add-Member -NotePropertyName BundledVersion -NotePropertyValue $BundledVersion
+    # 停住的版本要真的是現在用的版本才算（資料夾被刪掉時會退回內附版）
+    $held = if ($Store -and $script:ToolReleaseRepos.ContainsKey($Tool.Id)) { Read-HeldToolVersion (Join-Path $Store $Tool.Id) }
+    $Tool | Add-Member -NotePropertyName Held -NotePropertyValue ([bool]$held -and $held -ceq $Tool.Version)
+}
+
 function Get-HubLibraryTools([switch]$IncludeCatalog) {
     $library = Get-ToolLibrary
     $tools = [ordered]@{}
     foreach ($dir in @(Get-ChildItem -LiteralPath (Join-Path $InstallationRoot 'tools') -Directory -ErrorAction SilentlyContinue)) {
         try {
             $m = Read-JsonFile (Join-Path $dir.FullName 'tool.json')
-            $active = Resolve-ToolUpdateDir $ToolUpdateStore $m.id $m.version $dir.FullName
+            $bundledVersion = [string]$m.version
+            $active = Resolve-HubToolDir $ToolUpdateStore $m.id $m.version $dir.FullName
             if ($active -ne $dir.FullName) { $m = Read-JsonFile (Join-Path $active 'tool.json') }
             $tools[$m.id] = New-LocalTool $m $active 'bundled'
+            Add-ToolVersionInfo $tools[$m.id] $ToolUpdateStore $bundledVersion
         } catch {
             if (-not ($script:OfficialToolNames.Keys | Where-Object { ($_ -replace '-', '') -eq ($dir.Name -replace '-', '') })) {
                 $tools[$dir.Name] = New-LocalTool @{id=$dir.Name; name=$dir.Name} $dir.FullName 'bundled' '無法讀取 tool.json。'
@@ -196,10 +246,12 @@ function Get-HubLibraryTools([switch]$IncludeCatalog) {
             $m = Read-ImportedTool $record.path
             if ($m.id -cne $record.id) { throw '工具 ID 已變更，請重新匯入。' }
             $standaloneStore = Get-ImportedToolStore $record.path $m.id
-            $active = Resolve-ToolUpdateDir $standaloneStore $m.id $m.version $record.path
+            $bundledVersion = [string]$m.version
+            $active = Resolve-HubToolDir $standaloneStore $m.id $m.version $record.path
             if ($active -ne $record.path) { $m = Read-ImportedTool $active }
             $tools[$m.id] = New-LocalTool $m $active 'import'
             $tools[$m.id] | Add-Member -NotePropertyName ImportPath -NotePropertyValue $record.path
+            Add-ToolVersionInfo $tools[$m.id] $standaloneStore $bundledVersion
         } catch {
             $tools[$record.id] = New-LocalTool $record $record.path 'import' "無法開啟匯入的工具：$($_.Exception.Message)"
             $tools[$record.id] | Add-Member -NotePropertyName ImportPath -NotePropertyValue $record.path
@@ -210,6 +262,7 @@ function Get-HubLibraryTools([switch]$IncludeCatalog) {
         $active = Resolve-ToolUpdateDir $ToolUpdateStore $id '0.0.0' ''
         if ($active) {
             $tools[$id] = New-LocalTool (Read-JsonFile (Join-Path $active 'tool.json')) $active 'managed'
+            Add-ToolVersionInfo $tools[$id] $ToolUpdateStore ''
         } elseif ($IncludeCatalog) {
             $tools[$id] = New-LocalTool @{id=$id; name=$script:OfficialToolNames[$id]} '' 'catalog' '尚未安裝'
         }

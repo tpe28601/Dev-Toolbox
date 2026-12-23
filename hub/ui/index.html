@@ -461,13 +461,15 @@
       <div class="hub-notes__main">
         <div class="hub-notes__head" id="notesHead"></div>
         <div class="hub-md" id="notesText" tabindex="0"></div>
+        <div class="tb-callout hub-notes__tip tb-hidden" id="notesTip" role="status"></div>
       </div>
     </div>
     <div class="hub-notes__state" id="notesState" role="status"></div>
     <div class="tb-dialog__actions">
       <a class="tb-btn tb-btn--ghost" id="notesLink" target="_blank" rel="noopener noreferrer" title="在新分頁開啟"><i data-hub-icon="github"></i>在 GitHub 查看<span class="hub-ext" aria-hidden="true"><i data-tb-icon="external-link" data-size="13"></i></span></a>
       <span class="hub-icon-actions__spacer"></span>
-      <button class="tb-btn tb-btn--primary" type="button" id="notesClose">關閉</button>
+      <button class="tb-btn" type="button" id="notesClose">關閉</button>
+      <button class="tb-btn tb-btn--primary tb-hidden" type="button" id="notesApply"></button>
     </div>
   </dialog>
   <dialog class="tb-dialog hub-library-dialog" id="installProgress" aria-labelledby="installProgressTitle">
