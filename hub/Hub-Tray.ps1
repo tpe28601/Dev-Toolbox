@@ -37,7 +37,12 @@ function Invoke-HubApi([string]$Url, [string]$Path, [string]$Method = 'GET') {
         $resp = $req.GetResponse()
         try { return ((New-Object IO.StreamReader($resp.GetResponseStream(), [Text.Encoding]::UTF8)).ReadToEnd() | ConvertFrom-Json) }
         finally { $resp.Close() }
-    } catch { return $null }
+    } catch {
+        # Hub 有回應但拒絕（例如正在安裝）：把它的說明帶回去
+        $r = $_.Exception.GetBaseException().Response
+        if ($r) { try { return ((New-Object IO.StreamReader($r.GetResponseStream(), [Text.Encoding]::UTF8)).ReadToEnd() | ConvertFrom-Json) } catch { } }
+        return $null
+    }
 }
 
 # hub.json：Hub 可以用時寫入、正常關閉時刪除。更新 Hub 時新的 Hub 會改寫它，所以每次都重讀。
@@ -134,18 +139,37 @@ function Close-Hub {
         if ($stays.Count) { $text += "`n`n會繼續執行：$($stays -join '、')。" }
         if ((Show-Message $text 'OKCancel' 'Warning') -ne 'OK') { return }
     }
+    $answer = Invoke-HubApi $h.Url '/api/shutdown' 'POST'
+    if ($answer -and -not $answer.ok) { [void](Show-Message ([string]$answer.error.message) 'OK' 'Warning'); return }
+    # 圖示在計時器發現 Hub 已關閉後才消失。Hub 忙碌時沒有馬上回答，但要求已經送到，忙完就會關閉，
+    # 所以先等；太久沒有關才問要不要強制結束（Step-Tray）
     $script:ClosedHere = $true
-    if (-not (Invoke-HubApi $h.Url '/api/shutdown' 'POST')) { $script:ClosedHere = $false; [void](Show-Message 'Hub 沒有回應，請稍後再試。' 'OK' 'Warning') }
-    # 圖示在計時器發現 Hub 已關閉後才消失
+    $script:CloseAskedAt = Get-Date
+    Set-Phase 'Closing'
+}
+
+function Stop-FrozenHub {
+    # 要求關閉後 20 秒還在執行
+    $script:Timer.Stop()
+    try {
+        $answer = Show-Message "Hub 沒有回應，還沒關閉。`n`n要強制結束嗎？從 Hub 啟動的工具也可能一起停止，進行中的工作會被中斷。" 'YesNo' 'Warning'
+        $h = Get-HubState
+        if ($h.State -ne 'Running') { return }   # 等待回答時已經關閉
+        if ($answer -eq 'Yes') {
+            Stop-Process -Id ([int]($h.Key -split ' ')[0]) -Force
+            try { [IO.File]::Delete($script:RunFile) } catch { }   # 使用者要關閉的，不算意外結束
+        } else { $script:ClosedHere = $false; $script:CloseAskedAt = $null; Set-Phase 'Running' }
+    } catch { [void](Show-Message "無法結束 Hub：$($_.Exception.Message)" 'OK' 'Error') }
+    finally { $script:Timer.Start() }
 }
 
 function Set-Phase([string]$Phase) {
     $script:Phase = $Phase
-    $script:Tray.Text = switch ($Phase) { 'Starting' { 'Dev-Toolbox Hub（啟動中）' } 'Running' { 'Dev-Toolbox Hub（執行中）' } default { 'Dev-Toolbox Hub（已意外結束）' } }
+    $script:Tray.Text = switch ($Phase) { 'Starting' { 'Dev-Toolbox Hub（啟動中）' } 'Running' { 'Dev-Toolbox Hub（執行中）' } 'Closing' { 'Dev-Toolbox Hub（關閉中）' } default { 'Dev-Toolbox Hub（已意外結束）' } }
     $script:MenuOpen.Enabled = $Phase -eq 'Running'
     $script:MenuRestart.Visible = $Phase -eq 'Crashed'
     $script:MenuClose.Text = if ($Phase -eq 'Crashed') { '結束' } else { '關閉 Hub' }
-    $script:MenuClose.Enabled = $Phase -ne 'Starting'
+    $script:MenuClose.Enabled = $Phase -notin 'Starting', 'Closing'
 }
 
 function Exit-Tray([int]$Code) {
@@ -176,8 +200,12 @@ function Step-Tray {
         }
         return
     }
-    if ($script:Phase -ne 'Running') {
+    if ($script:Phase -notin 'Running', 'Closing') {
         if ($h.State -eq 'Running') { Set-Phase 'Running' }   # 使用者從別處重新開了 Hub
+        return
+    }
+    if ($script:Phase -eq 'Closing' -and $h.State -eq 'Running') {
+        if (((Get-Date) - $script:CloseAskedAt).TotalSeconds -gt 20) { Stop-FrozenHub }
         return
     }
     if ($h.State -eq 'Closed') {
@@ -209,6 +237,7 @@ if (-not $created) {
 $script:ExitCode = 0
 $script:EverRan = $false
 $script:ClosedHere = $false
+$script:CloseAskedAt = $null
 $script:OpenWhenReady = -not $NoWindow
 $script:Tray = New-Object Windows.Forms.NotifyIcon
 try {
