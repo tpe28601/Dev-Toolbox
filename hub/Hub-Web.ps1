@@ -1644,7 +1644,10 @@ function Step-UpdateJob {
         $answer = @{ value = $null; error = '' }
         try {
             switch ($j.Link.ask) {
-                'status' { $answer.value = Get-ToolStatus $j.Tool }
+                'status' {
+                    if ($script:ToolStarting.ContainsKey($id)) { return }   # 下載期間按了啟動：等它啟動完（最多 30 秒）再看
+                    $answer.value = Get-ToolStatus $j.Tool
+                }
                 'version' { $answer.value = [string](Get-Tools | Where-Object Id -CEQ $id).Version }
                 'busy' {
                     if (-not $j.Ask) { $j.Ask = Request-JobsFresh }
@@ -2121,6 +2124,7 @@ function Route-Request($req, $ctx) {
             $restart = $b.restart -is [bool] -and $b.restart
             if ($kind -eq 'hub' -and -not $restart) { throw '請確認重新啟動 Hub。' }
             if ($kind -eq 'tool') {
+                if ($script:ToolStarting.ContainsKey($t.Id)) { throw @{ code = 'ALREADY_STARTING'; message = '工具正在啟動，請等它啟動完成再更新。' } }
                 $running = Get-ToolStatus $t
                 if ($running -and -not $running.managed) { throw '請先關閉在 Hub 外啟動的工具，再重新更新。' }
                 if ($running -and -not $restart) { throw '工具已開始執行，請重新檢查更新並確認重新啟動。' }
