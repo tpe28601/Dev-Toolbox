@@ -1615,6 +1615,7 @@ async function loadPython() {
     state.settings = s.settings || { pythonPath: '' };
     renderKeepTools();
     renderShowKit();
+    renderAppWindow();
     els.pyPath.value = state.settings.pythonPath || '';
     setPyMode(state.settings.pythonPath ? 'manual' : 'auto');
     els.pySaved.textContent = state.settings.pythonPath ? '目前：使用指定路徑' : '目前：自動偵測';
@@ -1650,6 +1651,27 @@ $('keepTools').addEventListener('change', async (ev) => {
     toast('danger', `儲存失敗：${err.message}`, 7000);
   } finally {
     renderKeepTools();
+  }
+});
+
+// ---------- 進階：用獨立視窗（Edge 應用程式模式）開啟 Hub ----------
+function renderAppWindow() {
+  const supported = hasFeature('app-window');
+  $('appWindow').checked = supported && state.settings?.appWindow === true;
+  $('appWindow').disabled = !supported;
+  $('appWindow').title = supported ? '' : RESTART_MSG;
+}
+
+$('appWindow').addEventListener('change', async (ev) => {
+  const on = ev.target.checked;
+  ev.target.disabled = true;
+  try {
+    state.settings = (await apiPost('/api/settings', { appWindow: on })).settings;
+    toast('ok', on ? '下次會用獨立視窗開啟 Hub' : '下次會用預設瀏覽器的分頁開啟 Hub');
+  } catch (err) {
+    toast('danger', `儲存失敗：${err.message}`, 7000);
+  } finally {
+    renderAppWindow();
   }
 });
 
@@ -2143,6 +2165,7 @@ function syncHubFeatures(h) {
   $('hubRestartNote').classList.toggle('tb-hidden', !missing.length);
   renderKeepTools();
   renderShowKit();
+  renderAppWindow();
 }
 
 async function installTool(t) {

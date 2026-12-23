@@ -5,6 +5,7 @@
 ## [Unreleased]
 
 ### 新增
+- 用 `Open-Web.bat` 開 Hub 時，改用 Microsoft Edge 的獨立視窗（沒有分頁和網址列）。找不到 Edge 時照舊用預設瀏覽器；設定 › 進階可以切回分頁。
 - 更新說明：管理工具「⋯」選單的「選擇版本」隨時可以看各版的 GitHub Release 內容；Hub 自己的在設定 › 關於。
 - 總覽的「最近的工作」會列出有回報工作的工具（Build Runner、Git Ref Manager、Agents Cfg Manager）和各自最近一次的結果，也寫明哪些工具還不會回報。
 - 「最近的工作」時間軸預設只列最新 5 筆，其餘收合，按「顯示更多」每次多看 10 筆，也可以再收合。

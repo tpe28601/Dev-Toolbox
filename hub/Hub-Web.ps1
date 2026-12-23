@@ -150,13 +150,14 @@ function Test-VenvUsable([string]$VenvDir) {
 $script:SettingsFile = Join-Path $script:DataDir 'settings.json'
 
 function Get-HubSettings {
-    $o = [ordered]@{ pythonPath = ''; keepTools = $false; showKit = $false }
+    $o = [ordered]@{ pythonPath = ''; keepTools = $false; showKit = $false; appWindow = $true }
     if (Test-Path -LiteralPath $script:SettingsFile) {
         try {
             $j = Read-JsonFile $script:SettingsFile
             if ($j.pythonPath) { $o.pythonPath = [string]$j.pythonPath }
             if ($j.keepTools -is [bool]) { $o.keepTools = $j.keepTools }
             if ($j.showKit -is [bool]) { $o.showKit = $j.showKit }
+            if ($j.appWindow -is [bool]) { $o.appWindow = $j.appWindow }
         } catch { }
     }
     return [pscustomobject]$o
@@ -167,6 +168,33 @@ function Save-HubSettings($obj) {
     $tmp = "$($script:SettingsFile).tmp"
     [System.IO.File]::WriteAllText($tmp, $json, (New-Object System.Text.UTF8Encoding($false)))
     Move-Item -LiteralPath $tmp -Destination $script:SettingsFile -Force
+}
+
+# 開啟 Hub 畫面：預設用 Edge 的應用程式模式（沒有分頁與網址列的獨立視窗）；
+# 設定關閉、找不到 Edge 或啟動失敗時，用預設瀏覽器開分頁。
+function Find-EdgeExe {
+    foreach ($key in 'HKCU:\Software\Microsoft\Windows\CurrentVersion\App Paths\msedge.exe', 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\msedge.exe') {
+        try {
+            $p = ([string](Get-Item -LiteralPath $key -ErrorAction Stop).GetValue('')).Trim('"')
+            if ($p -and [IO.File]::Exists($p)) { return $p }
+        } catch { }
+    }
+    foreach ($base in ${env:ProgramFiles(x86)}, $env:ProgramFiles, $env:LOCALAPPDATA) {
+        if (-not $base) { continue }
+        $p = [IO.Path]::Combine($base, 'Microsoft\Edge\Application\msedge.exe')
+        if ([IO.File]::Exists($p)) { return $p }
+    }
+    return $null
+}
+
+function Open-HubWindow([string]$Url) {
+    if ((Get-HubSettings).appWindow) {
+        $edge = Find-EdgeExe
+        if ($edge) {
+            try { Start-Process -FilePath $edge -ArgumentList "--app=$Url" -ErrorAction Stop; return } catch { }
+        }
+    }
+    Start-Process $Url
 }
 
 # 每個 python 執行檔的版本檢查結果快取 5 分鐘（以路徑＋檔案修改時間為鍵），設定頁不用每次都等 python 啟動；
@@ -1532,7 +1560,7 @@ function Route-Request($req, $ctx) {
                     ok = $true; id = [string]$script:HubManifest.id; version = [string]$script:HubManifest.version
                     pid = $PID; port = $Port; uptimeSec = [int]((Get-Date) - $script:StartedAt).TotalSeconds
                     # 介面用來判斷伺服器是不是新程式（介面檔更新後、伺服器沒重開時提示）
-                    features = @('cleanup', 'hub-update-status', 'update-progress', 'kit-demo', 'keep-tools', 'show-kit', 'release-notes', 'tool-versions')
+                    features = @('cleanup', 'hub-update-status', 'update-progress', 'kit-demo', 'keep-tools', 'show-kit', 'app-window', 'release-notes', 'tool-versions')
                     uiKit = Get-UiKitVersion (Join-Path $script:KitDir 'ui-kit.css')
                     runFrom = $script:HubRunFrom
                     updateStorage = if ($script:ToolUpdateStore -eq $script:HubLibraryStore) { 'local' } else { 'portable' }
@@ -1622,7 +1650,7 @@ function Route-Request($req, $ctx) {
             $b = Read-JsonBody $req
             if ($b.confirm -isnot [bool] -or -not $b.confirm) { throw @{ code = 'BAD_REQUEST'; message = '請先確認重設。' } }
             Save-ToolLibrary ([pscustomobject]@{ imports = @(); links = @(); hidden = @() })
-            Save-HubSettings ([pscustomobject]@{ pythonPath = ''; keepTools = $false; showKit = $false })
+            Save-HubSettings ([pscustomobject]@{ pythonPath = ''; keepTools = $false; showKit = $false; appWindow = $true })
             $script:ToolUpdateOffers.Clear()
             $script:RuntimeDetailCache.Clear()
             Send-JsonRaw $ctx @{ ok = $true }
@@ -1959,6 +1987,10 @@ function Route-Request($req, $ctx) {
                 if ($b.showKit -isnot [bool]) { throw @{ code = 'BAD_ARGS'; message = 'showKit 只能是 true 或 false' } }
                 $cur.showKit = $b.showKit
             }
+            if ($null -ne $b.appWindow) {
+                if ($b.appWindow -isnot [bool]) { throw @{ code = 'BAD_ARGS'; message = 'appWindow 只能是 true 或 false' } }
+                $cur.appWindow = $b.appWindow
+            }
             Save-HubSettings $cur
             Send-JsonRaw $ctx ([pscustomobject]@{ ok = $true; settings = $cur })
             return
@@ -2029,7 +2061,7 @@ if (-not $Force) {
                 Write-Host "  舊實例版本（$($hb.version)）與這次要啟動的（$($script:HubManifest.version)）不同；要升級請先停止舊 Hub 視窗。" -ForegroundColor Gray
             }
             Write-Host '已改為開啟既有 Hub，不重複啟動。除錯時要硬開第二實例請加 -Force。' -ForegroundColor Gray
-            Start-Process $existUrl
+            Open-HubWindow $existUrl
             exit 0
         }
     }
@@ -2083,7 +2115,7 @@ Write-Host '===============================================' -ForegroundColor Cy
 Write-Host " Dev-Toolbox Hub 已啟動： $url" -ForegroundColor Green
 Write-Host ' 只綁定本機 127.0.0.1；停止請按 Ctrl+C 或關閉此視窗' -ForegroundColor Gray
 Write-Host '===============================================' -ForegroundColor Cyan
-if ($OpenBrowser) { Start-Process $url }
+if ($OpenBrowser) { Open-HubWindow $url }
 
 # 離開前收掉 Hub spawn 的工具服務（工具另有 -ParentPid 自主退出，這裡雙保險）；
 # 設定「關閉 Hub 後工具繼續執行」時留著不動

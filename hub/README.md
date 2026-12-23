@@ -5,7 +5,8 @@ Dev-Toolbox Hub：本機工具主控台（只綁 127.0.0.1）。
 - `hub.ps1`：CLI／互動選單（`list`、`doctor`、`run`、`web`）。上層 `Run-Hub.bat` 進入。
 - `Hub-Web.ps1`：Web 主控台（HttpListener，port 8700 起自動找）。純 PowerShell，規格見
   `spec/TOOL-SPEC.md`。啟動時若偵測到既有 Hub 實例，會直接開瀏覽器連舊實例並結束
-  （除錯要硬開第二實例加 `-Force`）。
+  （除錯要硬開第二實例加 `-Force`）。`-OpenBrowser` 預設用 Edge 的 `--app` 開獨立視窗，
+  設定的 `appWindow` 關閉或找不到 Edge 時用預設瀏覽器。
 - `ui/`：前端（ui-kit 4.0，預設風格「液態玻璃・輕量」）。
 
 ## 頁面
