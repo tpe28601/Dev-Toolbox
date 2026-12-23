@@ -39,11 +39,19 @@ function Show-HubWindow {
     } catch { return $false }
 }
 
+function Close-HubWindow {
+    # 只關網頁自己標記為「Hub 已關閉 [代碼]」的獨立視窗
+    foreach ($w in @(Find-HubWindow '^Hub 已關閉 \[[0-9a-f-]{36}\]$')) {
+        try { $w.GetCurrentPattern([Windows.Automation.WindowPattern]::Pattern).Close() } catch { }
+    }
+}
+
 function Open-HubWindow([string]$Url, [bool]$AppWindow) {
     if ($AppWindow) {
+        # window=app 讓網頁知道自己在獨立視窗裡
         $edge = Find-EdgeExe
         if ($edge) {
-            try { Start-Process -FilePath $edge -ArgumentList "--app=$Url" -ErrorAction Stop; return } catch { }
+            try { Start-Process -FilePath $edge -ArgumentList "--app=$Url/?window=app" -ErrorAction Stop; return } catch { }
         }
     }
     Start-Process $Url

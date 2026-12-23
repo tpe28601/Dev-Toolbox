@@ -918,6 +918,23 @@ async function refresh() {
   }
 }
 
+// Hub 關閉後一起關掉頁面。瀏覽器只准關閉沒有上一頁記錄的視窗（在工具裡切過頁就不行）；
+// 被擋下時，獨立視窗把標題改成「Hub 已關閉 [代碼]」，由通知區圖示（Hub-Tray.ps1）找到並關閉。
+// 一般分頁不改標題，避免整個瀏覽器視窗被關掉，留著「Hub 已關閉」的說明。
+// 獨立視窗由 Hub-Window.ps1 帶 window=app 開啟；切頁會改網址，所以記在這個視窗的 sessionStorage
+const inAppWindow = (() => {
+  try {
+    if (params.get('window') === 'app') sessionStorage.setItem('hub.window', 'app');
+    return sessionStorage.getItem('hub.window') === 'app';
+  } catch (_) { return false; }
+})();
+function closeHubWindow() {
+  setTimeout(() => {
+    window.close();
+    if (inAppWindow) document.title = `Hub 已關閉 [${crypto.randomUUID()}]`;
+  }, 600);
+}
+
 async function shutdownHub() {
   if (els.dashShutdown.disabled) return;
   let status = null;
@@ -949,6 +966,7 @@ async function shutdownHub() {
   if ($('palette').open) $('palette').close();
   openDash();
   toast('ok', 'Hub 已關閉');
+  closeHubWindow();
 }
 
 async function startTool(id) {
@@ -1342,7 +1360,7 @@ async function applyUpdate(tool) {
     const { result } = await downloadAndInstall(name, { id, version: update.version, restart: isHub || Boolean(running) });
     if (isHub) {
       state.hubClosed = true;
-      location.replace(`${result.url}/?page=settings`);
+      location.replace(`${result.url}/?page=settings${inAppWindow ? '&window=app' : ''}`);
       return;
     }
     destroyFrame(id);

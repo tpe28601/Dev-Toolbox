@@ -175,7 +175,13 @@ function Step-Tray {
         if ($h.State -eq 'Running') { Set-Phase 'Running' }   # 使用者從別處重新開了 Hub
         return
     }
-    if ($h.State -eq 'Closed') { Exit-Tray 0; return }
+    if ($h.State -eq 'Closed') {
+        # 在頁面按「關閉 HUB」時，順便關掉它的獨立視窗；標題約 0.6 秒後才改，多找幾次
+        $script:Timer.Stop()
+        foreach ($i in 1..6) { Close-HubWindow; Start-Sleep -Milliseconds 400 }
+        Exit-Tray 0
+        return
+    }
     if ($h.State -eq 'Crashed') {
         Set-Phase 'Crashed'
         $script:Tray.ShowBalloonTip(10000, 'Hub 意外結束', '點這裡重新啟動。從 Hub 啟動的工具可能也已停止。', 'Error')
