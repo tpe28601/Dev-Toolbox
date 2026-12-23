@@ -1,0 +1,239 @@
+﻿# Dev-Toolbox Hub - 通知區圖示：在背景啟動 Hub-Web.ps1，並提供開啟、關閉與意外結束時的提醒。
+# 由 hub.ps1 web 以隱藏視窗啟動。和 Hub 分開執行，選單開著時不會卡住 Hub。
+# 結束代碼：0 正常、3 Hub 啟動失敗（已顯示訊息）、其他：圖示本身無法使用（hub.ps1 會改用前景執行）。
+param(
+    [string]$InstallationRoot,
+    [string]$DataDir,
+    [switch]$NoWindow,
+    [string]$ReadyEvent      # 圖示出現後設定這個事件，hub.ps1 就能關掉啟動視窗
+)
+
+$ErrorActionPreference = 'Stop'
+if (-not $InstallationRoot) { $InstallationRoot = Split-Path $PSScriptRoot -Parent }
+$script:HasDataDir = [bool]$DataDir
+if (-not $DataDir) {
+    $base = if ($env:DEVTOOLBOX_DATA) { $env:DEVTOOLBOX_DATA } elseif ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA 'DevToolbox' } else { Join-Path $env:TEMP 'DevToolbox' }
+    $DataDir = Join-Path $base 'dev-toolbox-hub'
+}
+. (Join-Path $PSScriptRoot 'Hub-Window.ps1')
+$script:RunFile = Join-Path $DataDir 'hub.json'
+$script:JobsDir = Join-Path $DataDir 'jobs'
+[void][IO.Directory]::CreateDirectory($script:JobsDir)
+
+# ---------------- 和 Hub 溝通 ----------------
+function Invoke-HubApi([string]$Url, [string]$Path, [string]$Method = 'GET') {
+    # 失敗回 $null，不擲例外
+    try {
+        $req = [Net.HttpWebRequest]::Create("$Url$Path")
+        $req.Method = $Method; $req.Timeout = 3000; $req.ReadWriteTimeout = 3000; $req.Proxy = $null
+        if ($Method -eq 'POST') {
+            $req.ContentType = 'application/json'
+            $req.Headers.Add('X-Toolbox-Request', '1')
+            $body = [Text.Encoding]::UTF8.GetBytes('{}')
+            $req.ContentLength = $body.Length
+            $s = $req.GetRequestStream(); $s.Write($body, 0, $body.Length); $s.Close()
+        }
+        $resp = $req.GetResponse()
+        try { return ((New-Object IO.StreamReader($resp.GetResponseStream(), [Text.Encoding]::UTF8)).ReadToEnd() | ConvertFrom-Json) }
+        finally { $resp.Close() }
+    } catch { return $null }
+}
+
+# hub.json：Hub 可以用時寫入、正常關閉時刪除。更新 Hub 時新的 Hub 會改寫它，所以每次都重讀。
+# 回傳 Running（在執行）、Crashed（檔案還在但行程不在）、Closed（沒有檔案）
+function Get-HubState {
+    if (-not [IO.File]::Exists($script:RunFile)) { return @{ State = 'Closed' } }
+    try { $j = [IO.File]::ReadAllText($script:RunFile) | ConvertFrom-Json } catch { return @{ State = 'Busy' } }   # 正在寫入，下次再看
+    $p = Get-Process -Id ([int]$j.pid) -ErrorAction SilentlyContinue
+    if ($p -and $p.ProcessName -match '^(powershell|pwsh)$') { return @{ State = 'Running'; Url = [string]$j.url } }
+    return @{ State = 'Crashed' }
+}
+
+function Start-HubProcess {
+    # 只留最近 10 次的啟動記錄
+    Get-ChildItem -LiteralPath $script:JobsDir -Filter 'hub-run-*' -File -ErrorAction SilentlyContinue |
+        Sort-Object LastWriteTime -Descending | Select-Object -Skip 18 | Remove-Item -Force -ErrorAction SilentlyContinue
+    try { [IO.File]::Delete($script:RunFile) } catch { }   # 上次意外結束留下的
+    $script:Log = Join-Path $script:JobsDir ('hub-run-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
+    $arguments = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-STA', '-File', ('"{0}"' -f (Join-Path $PSScriptRoot 'Hub-Web.ps1')),
+        '-InstallationRoot', ('"{0}"' -f $InstallationRoot), '-DataDir', ('"{0}"' -f $DataDir))
+    if (-not $script:HasDataDir) { $arguments = $arguments[0..7] }   # 沒指定時讓 Hub 用自己的預設位置
+    $script:HubProc = Start-Process -FilePath 'powershell.exe' -ArgumentList $arguments -WorkingDirectory $InstallationRoot `
+        -WindowStyle Hidden -PassThru -RedirectStandardOutput "$($script:Log).out" -RedirectStandardError "$($script:Log).err"
+    $null = $script:HubProc.Handle   # 先取得 handle，結束後才讀得到 ExitCode
+    $script:StartedAt = Get-Date
+}
+
+function Get-LogTail {
+    $lines = @()
+    foreach ($f in "$($script:Log).err", "$($script:Log).out") {
+        try { $lines += @(Get-Content -LiteralPath $f -Tail 8 -ErrorAction Stop | Where-Object { $_.Trim() }) } catch { }
+    }
+    $text = ($lines -join "`n")
+    if ($text.Length -gt 900) { $text = $text.Substring(0, 900) + '…' }
+    return $text
+}
+
+# ---------------- 畫面 ----------------
+Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+[Windows.Forms.Application]::EnableVisualStyles()
+
+function Show-Message([string]$Text, [string]$Buttons, [string]$Icon) {
+    # 沒有主視窗，用置頂的擁有者視窗，訊息才不會被蓋住
+    $owner = New-Object Windows.Forms.Form -Property @{ TopMost = $true; ShowInTaskbar = $false }
+    try { return [Windows.Forms.MessageBox]::Show($owner, $Text, 'Dev-Toolbox Hub', $Buttons, $Icon) } finally { $owner.Dispose() }
+}
+
+function New-HubIcon {
+    $bmp = New-Object Drawing.Bitmap 32, 32
+    $g = [Drawing.Graphics]::FromImage($bmp)
+    $g.SmoothingMode = 'AntiAlias'
+    $blue = New-Object Drawing.SolidBrush ([Drawing.Color]::FromArgb(37, 99, 235))
+    $path = New-Object Drawing.Drawing2D.GraphicsPath
+    $path.AddArc(1, 1, 12, 12, 180, 90); $path.AddArc(18, 1, 12, 12, 270, 90)
+    $path.AddArc(18, 18, 12, 12, 0, 90); $path.AddArc(1, 18, 12, 12, 90, 90); $path.CloseFigure()
+    $g.FillPath($blue, $path)
+    $pen = New-Object Drawing.Pen ([Drawing.Color]::White), 3.2
+    $g.DrawLines($pen, [Drawing.Point[]]@((New-Object Drawing.Point 8, 10), (New-Object Drawing.Point 14, 16), (New-Object Drawing.Point 8, 22)))
+    $g.DrawLine($pen, 17, 23, 24, 23)
+    $g.Dispose()
+    return [Drawing.Icon]::FromHandle($bmp.GetHicon())
+}
+
+function Open-Hub {
+    $h = Get-HubState
+    if ($h.State -eq 'Running') {
+        if ($script:OpenedUrl -eq $h.Url -and (Show-HubWindow)) { return }   # 視窗還開著就帶到前面，不再多開一個
+        $script:OpenedUrl = $h.Url
+        $s = Invoke-HubApi $h.Url '/api/settings'
+        Open-HubWindow $h.Url ([bool](-not $s -or $s.settings.appWindow))
+    } elseif ($script:Phase -eq 'Crashed') { Restart-Hub }
+}
+
+function Restart-Hub {
+    if ($script:Phase -ne 'Crashed') { return }
+    $script:OpenWhenReady = $true
+    try { Start-HubProcess } catch { [void](Show-Message "無法啟動 Hub：$($_.Exception.Message)" 'OK' 'Error'); return }
+    Set-Phase 'Starting'
+}
+
+function Close-Hub {
+    $h = Get-HubState
+    if ($h.State -ne 'Running') { if ($script:Phase -eq 'Crashed') { Exit-Tray 0 }; return }
+    $r = Invoke-HubApi $h.Url '/api/tools'
+    $own = @($r.tools | Where-Object { $_.running -and $_.running.managed })
+    $stops = @($own | Where-Object { -not $_.running.keep } | ForEach-Object { $_.name })
+    $stays = @($own | Where-Object { $_.running.keep } | ForEach-Object { $_.name })
+    if ($stops.Count -or -not $r) {
+        $text = '確定要關閉 Dev-Toolbox Hub？'
+        if ($stops.Count) { $text += "`n`n會一起停止：$($stops -join '、')。進行中的工作會被中斷。" }
+        if ($stays.Count) { $text += "`n`n會繼續執行：$($stays -join '、')。" }
+        if ((Show-Message $text 'OKCancel' 'Warning') -ne 'OK') { return }
+    }
+    if (-not (Invoke-HubApi $h.Url '/api/shutdown' 'POST')) { [void](Show-Message 'Hub 沒有回應，請稍後再試。' 'OK' 'Warning') }
+    # 圖示在計時器發現 Hub 已關閉後才消失
+}
+
+function Set-Phase([string]$Phase) {
+    $script:Phase = $Phase
+    $script:Tray.Text = switch ($Phase) { 'Starting' { 'Dev-Toolbox Hub（啟動中）' } 'Running' { 'Dev-Toolbox Hub（執行中）' } default { 'Dev-Toolbox Hub（已意外結束）' } }
+    $script:MenuOpen.Enabled = $Phase -eq 'Running'
+    $script:MenuRestart.Visible = $Phase -eq 'Crashed'
+    $script:MenuClose.Text = if ($Phase -eq 'Crashed') { '結束' } else { '關閉 Hub' }
+    $script:MenuClose.Enabled = $Phase -ne 'Starting'
+}
+
+function Exit-Tray([int]$Code) {
+    $script:ExitCode = $Code
+    $script:Timer.Stop()
+    $script:Tray.Visible = $false
+    [Windows.Forms.Application]::ExitThread()
+}
+
+function Step-Tray {
+    $h = Get-HubState
+    if ($script:Phase -eq 'Starting') {
+        if ($h.State -eq 'Running') {
+            Set-Phase 'Running'
+            if ($script:OpenWhenReady) { Open-Hub }
+            $script:EverRan = $true
+            return
+        }
+        $exited = $script:HubProc.HasExited
+        # 已有別的 Hub 在執行：Hub-Web.ps1 會自己打開它的畫面並正常結束
+        if ($exited -and $script:HubProc.ExitCode -eq 0) { Exit-Tray 0; return }
+        if ($exited -or ((Get-Date) - $script:StartedAt).TotalSeconds -gt 40) {
+            $script:Timer.Stop()
+            $why = if ($exited) { "結束代碼 $($script:HubProc.ExitCode)" } else { '40 秒內沒有完成啟動' }
+            if (-not $exited) { try { $script:HubProc.Kill() } catch { } }
+            [void](Show-Message "Hub 啟動失敗（$why）。`n`n$(Get-LogTail)`n`n完整記錄：$($script:Log).err" 'OK' 'Error')
+            if ($script:EverRan) { Set-Phase 'Crashed'; $script:Timer.Start() } else { Exit-Tray 3 }
+        }
+        return
+    }
+    if ($script:Phase -ne 'Running') {
+        if ($h.State -eq 'Running') { Set-Phase 'Running' }   # 使用者從別處重新開了 Hub
+        return
+    }
+    if ($h.State -eq 'Closed') { Exit-Tray 0; return }
+    if ($h.State -eq 'Crashed') {
+        Set-Phase 'Crashed'
+        $script:Tray.ShowBalloonTip(10000, 'Hub 意外結束', '點這裡重新啟動。從 Hub 啟動的工具可能也已停止。', 'Error')
+    }
+}
+
+# ---------------- 單一實例 ----------------
+$sha = [Security.Cryptography.SHA256]::Create()
+$key = [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($DataDir.ToLowerInvariant()))).Replace('-', '').Substring(0, 16)
+$created = $false
+$mutex = New-Object Threading.Mutex($true, "Local\DevToolboxHubTray-$key", [ref]$created)
+if (-not $created) {
+    # 圖示已經在了：只打開畫面。Hub 正好意外結束時，由原本的圖示負責重新啟動。
+    $h = Get-HubState
+    if ($h.State -eq 'Running') { if (-not $NoWindow) { Open-Hub } }
+    elseif (-not $NoWindow) { [void](Show-Message 'Hub 目前沒有在執行。請用右下角通知區的 Dev-Toolbox 圖示重新啟動，或結束圖示後再開一次。' 'OK' 'Information') }
+    exit 0
+}
+
+$script:ExitCode = 0
+$script:EverRan = $false
+$script:OpenedUrl = ''
+$script:OpenWhenReady = -not $NoWindow
+$script:Tray = New-Object Windows.Forms.NotifyIcon
+try {
+    $menu = New-Object Windows.Forms.ContextMenuStrip
+    $script:MenuOpen = $menu.Items.Add('打開 Hub')
+    $script:MenuOpen.Font = New-Object Drawing.Font($script:MenuOpen.Font, [Drawing.FontStyle]::Bold)
+    $script:MenuRestart = $menu.Items.Add('重新啟動 Hub')
+    $menuLog = $menu.Items.Add('開啟記錄資料夾')
+    [void]$menu.Items.Add('-')
+    $script:MenuClose = $menu.Items.Add('關閉 Hub')
+    $script:MenuOpen.add_Click({ Open-Hub })
+    $script:MenuRestart.add_Click({ Restart-Hub })
+    $menuLog.add_Click({ Start-Process -FilePath 'explorer.exe' -ArgumentList ('"{0}"' -f $script:JobsDir) })
+    $script:MenuClose.add_Click({ Close-Hub })
+    $script:Tray.Icon = New-HubIcon
+    $script:Tray.ContextMenuStrip = $menu
+    $script:Tray.add_DoubleClick({ Open-Hub })
+    $script:Tray.add_BalloonTipClicked({ Restart-Hub })
+    $script:Timer = New-Object Windows.Forms.Timer -Property @{ Interval = 500 }
+    $script:Timer.add_Tick({ Step-Tray })
+
+    if ((Get-HubState).State -eq 'Running') {
+        # 已經有 Hub（例如用 hub.ps1 serve 開的）：直接接手顯示圖示
+        Set-Phase 'Running'; $script:EverRan = $true
+        if (-not $NoWindow) { Open-Hub }
+    } else {
+        Start-HubProcess
+        Set-Phase 'Starting'
+    }
+    $script:Tray.Visible = $true
+    if ($ReadyEvent) { try { [void][Threading.EventWaitHandle]::OpenExisting($ReadyEvent).Set() } catch { } }
+    $script:Timer.Start()
+    [Windows.Forms.Application]::Run()
+} finally {
+    $script:Tray.Visible = $false
+    $script:Tray.Dispose()
+    $mutex.ReleaseMutex()
+}
+exit $script:ExitCode

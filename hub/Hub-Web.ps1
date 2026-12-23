@@ -30,6 +30,7 @@ function Read-JsonFile([string]$Path) {
 $script:HubManifest = Read-JsonFile (Join-Path $HubRoot 'tool.json')
 . (Join-Path $PSScriptRoot 'Tool-Updates.ps1')
 . (Join-Path $PSScriptRoot 'Hub-Installation.ps1')
+. (Join-Path $PSScriptRoot 'Hub-Window.ps1')
 
 # ---------------- 資料夾（TOOL-SPEC 第 6 節：--data-dir > DEVTOOLBOX_DATA > LOCALAPPDATA） ----------------
 function Resolve-HubDataDir([string]$Override) {
@@ -168,33 +169,6 @@ function Save-HubSettings($obj) {
     $tmp = "$($script:SettingsFile).tmp"
     [System.IO.File]::WriteAllText($tmp, $json, (New-Object System.Text.UTF8Encoding($false)))
     Move-Item -LiteralPath $tmp -Destination $script:SettingsFile -Force
-}
-
-# 開啟 Hub 畫面：預設用 Edge 的應用程式模式（沒有分頁與網址列的獨立視窗）；
-# 設定關閉、找不到 Edge 或啟動失敗時，用預設瀏覽器開分頁。
-function Find-EdgeExe {
-    foreach ($key in 'HKCU:\Software\Microsoft\Windows\CurrentVersion\App Paths\msedge.exe', 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\msedge.exe') {
-        try {
-            $p = ([string](Get-Item -LiteralPath $key -ErrorAction Stop).GetValue('')).Trim('"')
-            if ($p -and [IO.File]::Exists($p)) { return $p }
-        } catch { }
-    }
-    foreach ($base in ${env:ProgramFiles(x86)}, $env:ProgramFiles, $env:LOCALAPPDATA) {
-        if (-not $base) { continue }
-        $p = [IO.Path]::Combine($base, 'Microsoft\Edge\Application\msedge.exe')
-        if ([IO.File]::Exists($p)) { return $p }
-    }
-    return $null
-}
-
-function Open-HubWindow([string]$Url) {
-    if ((Get-HubSettings).appWindow) {
-        $edge = Find-EdgeExe
-        if ($edge) {
-            try { Start-Process -FilePath $edge -ArgumentList "--app=$Url" -ErrorAction Stop; return } catch { }
-        }
-    }
-    Start-Process $Url
 }
 
 # 每個 python 執行檔的版本檢查結果快取 5 分鐘（以路徑＋檔案修改時間為鍵），設定頁不用每次都等 python 啟動；
@@ -1992,7 +1966,7 @@ function Route-Request($req, $ctx) {
                 $cur.appWindow = $b.appWindow
             }
             Save-HubSettings $cur
-            Send-JsonRaw $ctx ([pscustomobject]@{ ok = $true; settings = $cur })
+            Send-JsonRaw $ctx ([pscustomobject]@{ ok = $true; settings = (Get-HubSettings) })
             return
         }
         '/api/python/check' {
@@ -2061,7 +2035,7 @@ if (-not $Force) {
                 Write-Host "  舊實例版本（$($hb.version)）與這次要啟動的（$($script:HubManifest.version)）不同；要升級請先停止舊 Hub 視窗。" -ForegroundColor Gray
             }
             Write-Host '已改為開啟既有 Hub，不重複啟動。除錯時要硬開第二實例請加 -Force。' -ForegroundColor Gray
-            Open-HubWindow $existUrl
+            Open-HubWindow $existUrl ((Get-HubSettings).appWindow)
             exit 0
         }
     }
@@ -2107,6 +2081,11 @@ foreach ($k in $keptTools) {
     Write-Host "接回仍在執行的工具：$($k.Id)（port $($k.Port)）" -ForegroundColor Gray
     if ($k.Origin -cne "http://127.0.0.1:$Port") { Write-Host "  Hub 的網址和當時不同，$($k.Id) 要停止再啟動一次，畫面才能嵌在 Hub 裡。" -ForegroundColor Yellow }
 }
+# 給通知區圖示（Hub-Tray.ps1）找到執行中的 Hub；正常關閉時刪除，留著就代表 Hub 是意外結束。
+$script:RunFile = Join-Path $script:DataDir 'hub.json'
+try {
+    [IO.File]::WriteAllText($script:RunFile, (ConvertTo-Json ([ordered]@{ url = "http://127.0.0.1:$Port"; pid = $PID; version = [string]$script:HubManifest.version })), (New-Object Text.UTF8Encoding($false)))
+} catch { Write-Host "無法寫入 $($script:RunFile)：$($_.Exception.Message)" -ForegroundColor Yellow }
 [Console]::Out.WriteLine("READY http://127.0.0.1:$Port")
 [Console]::Out.Flush()
 
@@ -2115,7 +2094,7 @@ Write-Host '===============================================' -ForegroundColor Cy
 Write-Host " Dev-Toolbox Hub 已啟動： $url" -ForegroundColor Green
 Write-Host ' 只綁定本機 127.0.0.1；停止請按 Ctrl+C 或關閉此視窗' -ForegroundColor Gray
 Write-Host '===============================================' -ForegroundColor Cyan
-if ($OpenBrowser) { Open-HubWindow $url }
+if ($OpenBrowser) { Open-HubWindow $url ((Get-HubSettings).appWindow) }
 
 # 離開前收掉 Hub spawn 的工具服務（工具另有 -ParentPid 自主退出，這裡雙保險）；
 # 設定「關閉 Hub 後工具繼續執行」時留著不動
@@ -2140,6 +2119,10 @@ try {
     foreach ($id in @($script:ToolProcs.Keys)) {
         if ($keepOnExit -and $script:ToolProcs[$id].Keep) { continue }
         try { & taskkill.exe /T /F /PID $script:ToolProcs[$id].Proc.Id 2>&1 | Out-Null } catch {}
+    }
+    if ($script:Shutdown) {
+        # 更新 Hub 時新的 Hub 已經寫入自己的資料，不能刪掉
+        try { if ((Read-JsonFile $script:RunFile).pid -eq $PID) { [IO.File]::Delete($script:RunFile) } } catch { }
     }
     Write-Host '已停止監聽。'
 }

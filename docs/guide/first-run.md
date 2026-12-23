@@ -2,7 +2,9 @@
 
 ## 開啟 Hub
 
-雙擊 `Open-Web.bat`。啟動視窗會印出 `READY http://127.0.0.1:8700`，隨後用 Microsoft Edge 的獨立視窗開啟 Hub；找不到 Edge 時改用預設瀏覽器，也可以在設定 › 進階切回瀏覽器分頁。port 8700 被占用時會自動換一個，以 `READY` 那一行為準。
+雙擊 `Open-Web.bat`。Hub 會在背景啟動，右下角通知區出現 Dev-Toolbox 圖示，啟動視窗自動關閉，隨後用 Microsoft Edge 的獨立視窗開啟 Hub；找不到 Edge 時改用預設瀏覽器，也可以在設定 › 進階切回瀏覽器分頁。port 8700 被占用時會自動換一個。
+
+關掉 Hub 的視窗不會停止 Hub。要再打開時，點兩下通知區圖示；圖示可能收在「^」裡，可以拖到工作列上。
 
 Hub 已經在執行時，再開一次只會打開原本的網頁，不會啟動第二個。
 
@@ -45,7 +47,7 @@ Hub 已經在執行時，再開一次只會打開原本的網頁，不會啟動�
 
 ## 停止
 
-在啟動視窗按 `Ctrl+C`，或在側欄按「關閉 HUB」。從 Hub 啟動的工具預設會一起停止；要讓它們繼續執行，到「設定 › 進階」打開「關閉 Hub 後工具繼續執行」。下次開 Hub 會自動接回來。
+在側欄按「關閉 HUB」，或在通知區圖示按右鍵選「關閉 Hub」。從 Hub 啟動的工具預設會一起停止；要讓它們繼續執行，到「設定 › 進階」打開「關閉 Hub 後工具繼續執行」。下次開 Hub 會自動接回來。
 
 ## 命令列
 
@@ -54,7 +56,8 @@ Hub 已經在執行時，再開一次只會打開原本的網頁，不會啟動�
 | `Run-Hub.bat` | 互動選單 |
 | `Run-Hub.bat list` | 列出工具與版本 |
 | `Run-Hub.bat doctor` | 檢查環境、submodule 和 ui-kit 版本 |
-| `Run-Hub.bat web` | 啟動 Web Hub 並開瀏覽器 |
+| `Run-Hub.bat web` | 在背景啟動 Web Hub 並開啟視窗（`Open-Web.bat` 就是執行這個） |
+| `Run-Hub.bat serve` | 在目前的視窗執行 Web Hub，`Ctrl+C` 停止，除錯時使用 |
 | `Run-Hub.bat run <id> ...` | 直接呼叫某個工具的 CLI，回傳它的 exit code |
 
 例如：

@@ -1,0 +1,50 @@
+﻿# 開啟 Hub 畫面（Hub-Web.ps1 與 Hub-Tray.ps1 共用）。
+# 預設用 Edge 的應用程式模式（沒有分頁與網址列的獨立視窗）；
+# 設定關閉、找不到 Edge 或啟動失敗時，用預設瀏覽器開分頁。
+function Find-EdgeExe {
+    foreach ($key in 'HKCU:\Software\Microsoft\Windows\CurrentVersion\App Paths\msedge.exe', 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\msedge.exe') {
+        try {
+            $p = ([string](Get-Item -LiteralPath $key -ErrorAction Stop).GetValue('')).Trim('"')
+            if ($p -and [IO.File]::Exists($p)) { return $p }
+        } catch { }
+    }
+    foreach ($base in ${env:ProgramFiles(x86)}, $env:ProgramFiles, $env:LOCALAPPDATA) {
+        if (-not $base) { continue }
+        $p = [IO.Path]::Combine($base, 'Microsoft\Edge\Application\msedge.exe')
+        if ([IO.File]::Exists($p)) { return $p }
+    }
+    return $null
+}
+
+# 獨立視窗的標題就是網頁標題，用 Windows 內建的 UI Automation 依標題找（一般瀏覽器視窗的標題會多出瀏覽器名稱，不會符合）
+function Find-HubWindow([string]$TitlePattern) {
+    try {
+        Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes -ErrorAction Stop
+        $byClass = New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::ClassNameProperty, 'Chrome_WidgetWin_1')
+        foreach ($w in [Windows.Automation.AutomationElement]::RootElement.FindAll([Windows.Automation.TreeScope]::Children, $byClass)) {
+            try { if ($w.Current.Name -cmatch $TitlePattern) { $w } } catch { }
+        }
+    } catch { }
+}
+
+function Show-HubWindow {
+    # 把已經開著的獨立視窗帶到前面；沒有就回 $false
+    $w = @(Find-HubWindow '^Dev-Toolbox$') | Select-Object -First 1
+    if (-not $w) { return $false }
+    try {
+        $p = $w.GetCurrentPattern([Windows.Automation.WindowPattern]::Pattern)
+        if ($p.Current.WindowVisualState -eq 'Minimized') { $p.SetWindowVisualState('Normal') }
+        $w.SetFocus()
+        return $true
+    } catch { return $false }
+}
+
+function Open-HubWindow([string]$Url, [bool]$AppWindow) {
+    if ($AppWindow) {
+        $edge = Find-EdgeExe
+        if ($edge) {
+            try { Start-Process -FilePath $edge -ArgumentList "--app=$Url" -ErrorAction Stop; return } catch { }
+        }
+    }
+    Start-Process $Url
+}

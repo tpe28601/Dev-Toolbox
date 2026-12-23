@@ -3,7 +3,9 @@
 #   hub.ps1                 互動選單
 #   hub.ps1 list            列出工具與版本
 #   hub.ps1 doctor          檢查環境、submodule、ui-kit 版本
-#   hub.ps1 web             啟動 Web 主控台（Hub-Web.ps1）並開瀏覽器
+#   hub.ps1 web             在背景啟動 Web 主控台（通知區圖示）並開啟視窗
+#   hub.ps1 web background  同上，但不開視窗（開機自動啟動用）
+#   hub.ps1 serve           在這個視窗執行 Web 主控台，Ctrl+C 停止（除錯用）
 #   hub.ps1 run <id> ...    把其餘參數原封不動交給該工具的 CLI，回傳它的 exit code
 #   hub.ps1 -Version
 
@@ -196,11 +198,42 @@ if ($Version) {
     exit 0
 }
 
+# 背景啟動：Hub-Tray.ps1 在隱藏的行程裡執行，由它啟動 Hub 並顯示通知區圖示。
+# 圖示一出現就結束這個視窗，後續由圖示負責（Hub 啟動失敗時由它顯示訊息）；通知區圖示不能用時（例如被公司原則擋下）改在這個視窗執行。
+function Start-HubBackground([bool]$OpenWindow) {
+    $trayArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-STA', '-File', ('"{0}"' -f (Join-Path $PSScriptRoot 'Hub-Tray.ps1')),
+        '-InstallationRoot', ('"{0}"' -f $InstallationRoot))
+    if (-not $OpenWindow) { $trayArgs += '-NoWindow' }
+    Write-Host '正在啟動 Dev-Toolbox Hub…'
+    $readyName = 'Local\DevToolboxHubReady-' + [guid]::NewGuid().ToString('N')
+    $ready = New-Object Threading.EventWaitHandle($false, [Threading.EventResetMode]::ManualReset, $readyName)
+    $trayArgs += @('-ReadyEvent', $readyName)
+    $tray = $null
+    try { $tray = Start-Process -FilePath 'powershell.exe' -ArgumentList $trayArgs -WindowStyle Hidden -PassThru } catch { Write-TbErr $_.Exception.Message }
+    if ($tray) {
+        $null = $tray.Handle   # 先取得 handle，結束後才讀得到 ExitCode
+        $deadline = (Get-Date).AddSeconds(30)
+        while ((Get-Date) -lt $deadline) {
+            if ($tray.HasExited) {
+                if ($tray.ExitCode -eq 0) { return 0 }
+                if ($tray.ExitCode -eq 3) { return 1 }   # Hub 啟動失敗，已經顯示過訊息
+                break
+            }
+            if ($ready.WaitOne(200)) { return 0 }
+        }
+        if (-not $tray.HasExited) { return 0 }
+    }
+    Write-Host '無法在背景執行，改在這個視窗執行 Hub。關閉這個視窗就會停止 Hub。' -ForegroundColor Yellow
+    & (Join-Path $PSScriptRoot 'Hub-Web.ps1') -OpenBrowser:$OpenWindow -InstallationRoot $InstallationRoot | Out-Host
+    return $LASTEXITCODE
+}
+
 $code = 0
 switch ($Command) {
     'list'   { $code = Invoke-List }
     'doctor' { $code = Invoke-Doctor }
-    'web'    {
+    'web'    { $code = Start-HubBackground ($ToolId -ne 'background') }
+    'serve'  {
         # Web 主控台：直接前景執行，Ctrl+C 停止（工具服務會因 -ParentPid 跟著退）
         & (Join-Path $PSScriptRoot 'Hub-Web.ps1') -OpenBrowser -InstallationRoot $InstallationRoot
         $code = $LASTEXITCODE
@@ -216,13 +249,13 @@ switch ($Command) {
         $items = @()
         for ($i = 0; $i -lt $tools.Count; $i++) { $items += @{ Key = [string]($i + 1); Label = "$($tools[$i].Name)（$($tools[$i].Version)）" } }
         $items += @{ Key = 'd'; Label = '環境檢查（doctor）' }
-        $items += @{ Key = 'w'; Label = '開啟 Web 主控台（停止請按 Ctrl+C）' }
+        $items += @{ Key = 'w'; Label = '開啟 Web 主控台' }
         $items += @{ Key = '0'; Label = '離開' }
         $choice = Show-TbMenu '選擇工具' $items
         if ($choice -eq 'd') { $code = Invoke-Doctor }
-        elseif ($choice -eq 'w') { & (Join-Path $PSScriptRoot 'Hub-Web.ps1') -OpenBrowser -InstallationRoot $InstallationRoot }
+        elseif ($choice -eq 'w') { $code = Start-HubBackground $true }
         elseif ($choice -and $choice -ne '0') { Invoke-Run $tools[[int]$choice - 1].Id @(); $code = $script:RunCode }
     }
-    default  { Write-TbErr "未知的指令：$Command（可用：list、doctor、web、run）"; $code = $script:TbExit.BadArgs }
+    default  { Write-TbErr "未知的指令：$Command（可用：list、doctor、web、serve、run）"; $code = $script:TbExit.BadArgs }
 }
 exit $code

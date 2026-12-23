@@ -17,7 +17,7 @@ Python 工具的完整版自帶 Python，不必另外安裝，見[更新工具](
 
 1. 到 [GitHub Releases](https://github.com/tpe28601/Dev-Toolbox/releases/latest) 下載 `dev-toolbox-X.Y.Z.zip`。不要下載 GitHub 自動產生的 Source code。
 2. 解壓縮全部檔案到可以寫入的資料夾。
-3. 雙擊 `Open-Web.bat`，瀏覽器會開啟 Hub。
+3. 雙擊 `Open-Web.bat`，Hub 會在背景啟動並開啟畫面。
 
 Hub 預設不含任何工具，接著看[第一次啟動](/guide/first-run)。
 

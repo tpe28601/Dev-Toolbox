@@ -577,7 +577,7 @@ function renderDashSummary() {
 function renderDash() {
   if (state.hubClosed) {
     els.pageDash.classList.add('is-closed');
-    els.dashSummary.textContent = 'Hub 已關閉，可以關閉此分頁。';
+    els.dashSummary.textContent = 'Hub 已關閉，可以關閉這個頁面。';
     return;
   }
   renderDashSummary();
@@ -914,7 +914,7 @@ async function refresh() {
     if (state.page !== 'tool') return;
     els.phStart.classList.add('tb-hidden');
     els.phMeta.innerHTML = '';
-    renderPlaceholder('Hub 後端連線失敗', '', 'triangle-alert', `${err.message}（Hub 視窗是否已關閉？）`);
+    renderPlaceholder('Hub 後端連線失敗', '', 'triangle-alert', `${err.message}（Hub 可能已關閉，請重新執行 Open-Web.bat）`);
   }
 }
 

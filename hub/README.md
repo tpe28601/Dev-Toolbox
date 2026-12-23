@@ -2,7 +2,9 @@
 
 Dev-Toolbox Hub：本機工具主控台（只綁 127.0.0.1）。
 
-- `hub.ps1`：CLI／互動選單（`list`、`doctor`、`run`、`web`）。上層 `Run-Hub.bat` 進入。
+- `Hub-Tray.ps1`：通知區圖示，由 `hub.ps1 web` 以隱藏視窗啟動，再由它啟動 `Hub-Web.ps1`。Hub 可以用時寫入 `hub.json`（url、pid），正常關閉時刪除；檔案還在但行程不在就是意外結束。啟動記錄在 `jobs\hub-run-*`。
+- `Hub-Window.ps1`：開啟、找到與關閉 Edge 獨立視窗。
+- `hub.ps1`：CLI／互動選單（`list`、`doctor`、`run`、`web`、`serve`；`serve` 在目前的視窗執行）。上層 `Run-Hub.bat` 進入。
 - `Hub-Web.ps1`：Web 主控台（HttpListener，port 8700 起自動找）。純 PowerShell，規格見
   `spec/TOOL-SPEC.md`。啟動時若偵測到既有 Hub 實例，會直接開瀏覽器連舊實例並結束
   （除錯要硬開第二實例加 `-Force`）。`-OpenBrowser` 預設用 Edge 的 `--app` 開獨立視窗，
