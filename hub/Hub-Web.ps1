@@ -1137,6 +1137,7 @@ function Update-ToolLibrary($Body) {
             $manifest = Read-ImportedTool $path
             $existing = Get-Tools | Where-Object Id -CEQ $manifest.id | Select-Object -First 1
             if ($existing -and $existing.Source -ne 'catalog') { throw 'Hub 已有相同 ID 的工具。' }
+            Assert-ToolIdle $manifest.id   # 同一個工具正在從官方清單安裝
             $library.imports = @($library.imports) + @{ id = $manifest.id; name = $manifest.name; path = $path }
         }
         'link' {
@@ -1192,7 +1193,7 @@ function Update-ToolLibrary($Body) {
         'remove' {
             if ($tool.Source -notin 'import','link') { throw '只能移除匯入的工具或網站連結。' }
             if ($tool.Source -eq 'import' -and $script:ToolProcs.ContainsKey($id)) { throw '請先停止工具再移除。' }
-            Assert-ToolNotSwitching $id
+            Assert-ToolIdle $id
             $library.imports = @($library.imports | Where-Object id -CNE $id)
             $library.links = @($library.links | Where-Object id -CNE $id)
             $library.hidden = @($library.hidden | Where-Object { $_ -cne $id })
@@ -1201,7 +1202,7 @@ function Update-ToolLibrary($Body) {
         }
         'uninstall' {
             if ($Body.confirm -isnot [bool] -or -not $Body.confirm -or $tool.Source -ne 'managed') { throw '只能解除安裝由 Hub 下載的工具。' }
-            Assert-ToolNotSwitching $id
+            Assert-ToolIdle $id
             if (Get-ToolStatus $tool) { throw '請先關閉工具，再解除安裝。' }
             Remove-HubDirectory $ToolUpdateStore $id
             $script:ToolUpdateOffers.Remove($id)
@@ -1218,7 +1219,7 @@ function Update-ToolLibrary($Body) {
                     throw '資料目錄包含 Hub 或工具的程式檔，請手動處理。'
                 }
             }
-            Assert-ToolNotSwitching $id
+            Assert-ToolIdle $id
             if (Get-ToolStatus $tool) { throw '請先關閉工具，再清除資料。' }
             Remove-HubDirectory (Get-ToolDataRoot) $id
             return
@@ -1630,6 +1631,15 @@ function Assert-ToolNotSwitching([string]$Id) {
     if (Test-ToolSwitching $Id) { throw @{ code = 'UPDATE_BUSY'; message = '這個工具正在安裝或切換版本，請等它完成。' } }
 }
 
+# 移除、解除安裝、清資料：從開始下載到裝完、排在全部更新裡、或正在啟動時都不行
+function Assert-ToolIdle([string]$Id) {
+    if ((Test-UpdateRunning) -and $script:UpdateJob.Tool.Id -ceq $Id) { throw @{ code = 'UPDATE_BUSY'; message = '這個工具正在下載或安裝，請等它完成。' } }
+    if ((Test-UpdateQueueRunning) -and @($script:UpdateQueue.Rows | Where-Object { $_.id -ceq $Id -and $_.state -in 'wait', 'check', 'run' }).Count) {
+        throw @{ code = 'UPDATE_BUSY'; message = '這個工具排在「全部更新」裡，請等更新完成。' }
+    }
+    if ($script:ToolStarting.ContainsKey($Id)) { throw @{ code = 'ALREADY_STARTING'; message = '這個工具正在啟動，請等它完成。' } }
+}
+
 # 主迴圈每一輪呼叫一次：代做背景要求的步驟，並收下結果。每次都很快回來，啟動工具也是分次檢查。
 function Step-UpdateJob {
     $j = $script:UpdateJob
@@ -1859,6 +1869,7 @@ function Route-Request($req, $ctx) {
         '/api/settings/reset' {
             $b = Read-JsonBody $req
             if ($b.confirm -isnot [bool] -or -not $b.confirm) { throw @{ code = 'BAD_REQUEST'; message = '請先確認重設。' } }
+            if ((Test-UpdateRunning) -or (Test-UpdateQueueRunning)) { throw @{ code = 'UPDATE_BUSY'; message = '正在下載或安裝更新，請等它完成再重設。' } }
             Save-ToolLibrary ([pscustomobject]@{ imports = @(); links = @(); hidden = @() })
             Save-HubSettings ([pscustomobject]@{ pythonPath = ''; keepTools = $false; showKit = $false; appWindow = $true })
             Set-AutoStart $false
