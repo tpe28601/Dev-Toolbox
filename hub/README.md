@@ -3,6 +3,8 @@
 Dev-Toolbox Hub：本機工具主控台（只綁 127.0.0.1）。
 
 - `Hub-Tray.ps1`：通知區圖示，由 `hub.ps1 web` 以隱藏視窗啟動，再由它啟動 `Hub-Web.ps1`。Hub 可以用時寫入 `hub.json`（url、pid），正常關閉時刪除；檔案還在但行程不在就是意外結束。啟動記錄在 `jobs\hub-run-*`。
+- `Tool-Install.ps1`：在背景安裝、更新與切換工具版本，Hub 照常回應；由 `Hub-Web.ps1` 載入。
+- `Tool-Jobs.ps1`：讀取 Build Runner、Code Flow、Git Ref Manager 進行中的工作；由 `Hub-Web.ps1` 在背景每 3 秒查一次。
 - `Hub-Window.ps1`：開啟、找到與關閉 Edge 獨立視窗。
 - `hub.ps1`：CLI／互動選單（`list`、`doctor`、`run`、`web`、`serve`；`serve` 在目前的視窗執行）。上層 `Run-Hub.bat` 進入。
 - `Hub-Web.ps1`：Web 主控台（HttpListener，port 8700 起自動找）。純 PowerShell，規格見
@@ -14,7 +16,7 @@ Dev-Toolbox Hub：本機工具主控台（只綁 127.0.0.1）。
 ## 頁面
 
 - **總覽**（預設首頁，`?page=dash`）：上方 4 個指標（執行中的工具、可以更新、今天的工作、今天失敗）；
-  工具卡的開啟／啟動、停止、更新按鈕常駐；下方「最近的工作」是依日期分組的時間線。
+  工具卡的開啟／啟動、停止、更新按鈕常駐；下方「最近的工作」最上面是進行中的工作，接著是依日期分組的時間線。
 - **工具頁**（`?tool=<id>`）：工具列顯示「工具 › 名稱」、狀態、版本與 port；執行中以 iframe 嵌入工具畫面
   （keep-alive，切頁不重建），並經 postMessage 同步深淺色、強調色與風格；停止中顯示工具資訊卡。
 - **設定**（`?page=settings&tab=look|python|update|advanced|about`）：左側選單分成外觀、Python 直譯器、
@@ -28,9 +30,18 @@ Dev-Toolbox Hub：本機工具主控台（只綁 127.0.0.1）。
 
 - **管理工具**（`?page=manage`）：安裝官方工具、匯入本機工具資料夾、新增網站連結，以及設定項目是否顯示在總覽和側邊欄。匯入官方工具後，Hub 和工具自己的啟動檔共用其更新版本。
 
+## 通知與啟動記錄
+
+- 工作完成或失敗、工具意外結束時，Hub 寫入 `hub-events.json`（最近 20 筆），通知區圖示讀到後顯示通知；點通知會打開該工具。
+- 10 秒內就成功的工作和使用者停止的工作不通知。設定 › 進階的「工作完成或失敗時通知」（`notify`）可關閉工作通知；工具意外結束一律通知。
+- 「意外結束」是指由 Hub 啟動的工具自己結束，且結束代碼不是 0；由 Hub 停止或正在切換版本時不算。
+- 「查看記錄」顯示工具最近一次啟動的輸出（`jobs\` 的 `.out`、`.err`，各取最後 200 KB）。
+
 ## API（皆只對本機 origin 開放）
 
 - `GET /api/health`（含 `uiKit` 版本、`features`）、`GET /api/info`、`GET /api/tools`（每個工具含 `uiKit`）、`GET /api/settings`、`GET /api/python`
+- `GET /api/tools` 的 `jobs` 是進行中的工作（`null` 表示這個工具不回報），`crash` 是意外結束的時間與代碼
+- `GET /api/tools/log?id=<id>`（最近一次啟動的輸出）、`POST /api/focus`（`tool`，讓開著的頁面切到該工具）
 - `POST /api/tools/start`、`POST /api/tools/stop`（需 `X-Toolbox-Request: 1` + JSON）
 - `POST /api/tools/update/check`（`id`；`list: true` 回傳各版的更新說明與能不能安裝）、`POST /api/tools/update/pick`（`id`、`version`，選定一個版本）、`POST /api/tools/update/apply`（`id`、`version`、`restart`；安裝選定的版本時帶 `pick: true`）
 - `POST /api/tools/library`（安裝清單的匯入、連結及顯示設定）、`POST /api/tools/folder`（選取本機資料夾）
