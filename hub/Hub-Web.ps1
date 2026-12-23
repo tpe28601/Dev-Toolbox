@@ -627,7 +627,7 @@ $script:FocusTool = $null
 $script:NotifyMinSeconds = 10      # 成功的工作至少跑這麼久才通知，很快做完的不打擾
 
 function Start-JobWatch {
-    $watch = [hashtable]::Synchronized(@{ targets = @{}; jobs = [hashtable]::Synchronized(@{}); state = [hashtable]::Synchronized(@{}); ask = 0; done = 0; ended = [Collections.ArrayList]::Synchronized((New-Object Collections.ArrayList)); stop = $false })
+    $watch = [hashtable]::Synchronized(@{ targets = @{}; runs = @{}; jobs = [hashtable]::Synchronized(@{}); state = [hashtable]::Synchronized(@{}); ask = 0; done = 0; ended = [Collections.ArrayList]::Synchronized((New-Object Collections.ArrayList)); stop = $false })
     $ps = [PowerShell]::Create()
     [void]$ps.AddScript({ param($dir, $w) . (Join-Path $dir 'Tool-Jobs.ps1'); Invoke-JobWatch $w }).AddArgument($PSScriptRoot).AddArgument($watch)
     $script:JobWatch = @{ PS = $ps; Data = $watch; Async = $ps.BeginInvoke() }
@@ -687,11 +687,12 @@ function Step-ToolWatch {
     $script:NextWatchStep = (Get-Date).AddSeconds(1)
     foreach ($id in @($script:ToolProcs.Keys)) { [void](Test-ToolAlive $id) }   # 頁面關著時也要發現工具結束
     $w = $script:JobWatch.Data
-    $targets = @{}
+    $targets = @{}; $runs = @{}
     foreach ($id in $script:JobToolIds) {
-        if ($script:ToolProcs.ContainsKey($id)) { $targets[$id] = [string]$script:ToolProcs[$id].Url }
+        if ($script:ToolProcs.ContainsKey($id)) { $runs[$id] = [string]$script:ToolProcs[$id].Proc.Id; $targets[$id] = [string]$script:ToolProcs[$id].Url }
         elseif ($script:ExternalToolUrls.ContainsKey($id)) { $targets[$id] = [string]$script:ExternalToolUrls[$id] }
     }
+    $w.runs = $runs
     $w.targets = $targets
     while ($w.ended.Count) {
         $e = $w.ended[0]; $w.ended.RemoveAt(0)

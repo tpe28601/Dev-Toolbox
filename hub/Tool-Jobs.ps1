@@ -34,31 +34,44 @@ function Get-GitRefJobTitle([string]$Kind) {
 }
 
 # 回傳 @{ active = 進行中的工作; ended = 剛才還在進行、現在結束的工作（status＝ok|fail|stopped） }。$Before：上一次的 active
-function Get-ToolJobs([string]$ToolId, [string]$Url, $Before) {
+# 兩次查詢之間就開始又結束的工作（例如一開始就失敗）不會出現在 $Before，靠 $Seen 找出來。
+# $Seen 由呼叫端保留：ready（第一次只記下已經結束的，不算剛結束）、done（Build Runner 已結束的 id）、last（其他工具最後看過的 id）
+function Get-ToolJobs([string]$ToolId, [string]$Url, $Before, $Seen = @{}) {
     $active = @(); $ended = @()
     $done = { param($job, $status, $detail) [pscustomobject]@{ id = $job.id; title = $job.title; status = $status; detail = [string]$detail; startedAt = $job.startedAt } }
     switch ($ToolId) {
         'build-runner' {
             $rows = @((Get-JobJson "$Url/api/jobs").result | Where-Object { $_ })
+            $doneIds = @{}
             foreach ($r in $rows) {
                 $title = (@($r.workspace, $r.recipe) | Where-Object { $_ }) -join ' · '
                 if (-not $title) { $title = '建置' }
                 if ($r.state -in 'running', 'queued') {
                     $active += New-ToolJob $r.id $r.state $title ([string]$r.step) (ConvertTo-JobTime $r.startedAt)
                 } else {
-                    foreach ($b in @($Before | Where-Object { $_.id -ceq [string]$r.id })) {
+                    $doneIds[[string]$r.id] = $true
+                    $was = @($Before | Where-Object { $_.id -ceq [string]$r.id })
+                    if (-not $was.Count -and $Seen.ready -and -not $Seen.done.ContainsKey([string]$r.id)) { $was = @(New-ToolJob $r.id 'ended' $title '' 0) }
+                    foreach ($b in $was) {
                         if (-not $b.startedAt) { $b.startedAt = ConvertTo-JobTime $r.startedAt }
                         $ended += & $done $b $(switch ($r.state) { 'success' { 'ok' } 'stopped' { 'stopped' } default { 'fail' } }) $r.message
                     }
                 }
             }
+            $Seen.done = $doneIds
         }
         'code-flow' {
             $j = (Get-JobJson "$Url/api/job").job
             if ($j.state -eq 'running') {
                 $active += New-ToolJob ([string]$j.id) 'running' "建立索引 · $($j.platform)" ([string]$j.message) (ConvertTo-JobTime $j.startedAt)
             }
-            foreach ($b in @($Before | Where-Object { $_.id -ceq [string]$j.id -and $j.state -ne 'running' })) {
+            $was = @()
+            if ($j.id -and $j.state -ne 'running') {
+                $was = @($Before | Where-Object { $_.id -ceq [string]$j.id })
+                if (-not $was.Count -and $Seen.ready -and $Seen.last -ne $j.id) { $was = @(New-ToolJob ([string]$j.id) 'ended' "建立索引 · $($j.platform)" '' (ConvertTo-JobTime $j.startedAt)) }
+                $Seen.last = $j.id
+            }
+            foreach ($b in $was) {
                 $ended += & $done $b $(switch ($j.state) { 'done' { 'ok' } 'stopped' { 'stopped' } default { 'fail' } }) $j.error.message
             }
         }
@@ -69,20 +82,41 @@ function Get-ToolJobs([string]$ToolId, [string]$Url, $Before) {
                 $percent = if ([int]$j.total -gt 0) { [Math]::Min(100, [int](100 * [int]$j.done / [int]$j.total)) } else { -1 }
                 $active += New-ToolJob ([string]$j.id) 'running' (Get-GitRefJobTitle $j.kind) ([string]$j.phase) (ConvertTo-JobTime $j.startedAt) $percent
             }
-            foreach ($b in @($Before | Where-Object { $_ -and $_.id -cne [string]$j.id })) {
-                $r = Get-JobJson "$Url/api/jobs?id=$($b.id)&cursor=2147483647"
-                $failed = if ($null -ne $r.result.failed) { @($r.result.failed).Count } else { 0 }
-                $status = if ($r.state -eq 'Cancelled') { 'stopped' } elseif ($r.state -ne 'Done' -or $failed) { 'fail' } else { 'ok' }
-                $ended += & $done $b $status $(if ($r.error) { $r.error } elseif ($failed) { "失敗 $failed 個" })
+            if ($Seen.ready) {
+                # 工作 id 是連號：從最後看過的往後查，查到還在跑的或還沒有的就停
+                for ($n = [int]$Seen.last + 1; ; $n++) {
+                    try { $r = Get-JobJson "$Url/api/jobs?id=$n&cursor=2147483647" }
+                    catch {
+                        $reply = $_.Exception.GetBaseException().Response
+                        if (-not $reply -or [int]$reply.StatusCode -ne 404) { throw }
+                        if ($j -and [int]$j.id -gt $n) { continue }   # 太舊、工具已經清掉的
+                        break
+                    }
+                    if ($r.state -eq 'Running') { break }
+                    $Seen.last = $n
+                    if ($r.kind -eq 'sync-preview') { continue }
+                    $b = @($Before | Where-Object { $_.id -ceq [string]$n }) | Select-Object -First 1
+                    if (-not $b) { $b = New-ToolJob ([string]$n) 'ended' (Get-GitRefJobTitle $r.kind) '' (ConvertTo-JobTime $r.startedAt) }
+                    $failed = if ($null -ne $r.result.failed) { @($r.result.failed).Count } else { 0 }
+                    $status = if ($r.state -eq 'Cancelled') { 'stopped' } elseif ($r.state -ne 'Done' -or $failed) { 'fail' } else { 'ok' }
+                    $ended += & $done $b $status $(if ($r.error) { $r.error } elseif ($failed) { "失敗 $failed 個" })
+                }
+            } else {
+                $ids = @((Get-JobJson "$Url/api/jobs/history").items | Where-Object { $_ } | ForEach-Object { [int]$_.id }) + 0
+                $Seen.last = ($ids | Measure-Object -Maximum).Maximum
+                if ($j -and [int]$j.id -gt $Seen.last) { $Seen.last = [int]$j.id - 1 }
             }
         }
     }
+    $Seen.ready = $true
+    $active = @($active | Where-Object { @($ended.id) -cnotcontains $_.id })   # 查詢途中剛好結束的
     return @{ active = $active; ended = $ended }
 }
 
-# 背景迴圈。$Watch：targets（主迴圈給的 id → 網址）、jobs（id → 進行中的工作）、ended（剛結束的工作，主迴圈取走）、
+# 背景迴圈。$Watch：targets（主迴圈給的 id → 網址）、runs（id → 這次執行的代號，重新啟動會變）、jobs（id → 進行中的工作）、ended（剛結束的工作，主迴圈取走）、
 # state（id → @{ ok; at＝最後一次查到的時間; since＝開始查不到的時間 }，epoch ms）、ask／done（要求立刻查一輪的編號）、stop
 function Invoke-JobWatch($Watch) {
+    $seen = @{}   # id → @{ run; ready; done; last }
     while (-not $Watch.stop) {
         $asked = $Watch.ask
         $targets = $Watch.targets
@@ -91,7 +125,14 @@ function Invoke-JobWatch($Watch) {
         foreach ($id in @($targets.Keys)) {
             if ($Watch.stop) { return }
             try {
-                $r = Get-ToolJobs $id $targets[$id] $Watch.jobs[$id]
+                $run = [string]$Watch.runs[$id]
+                if (-not $seen[$id]) { $seen[$id] = @{ run = $run; ready = $false; done = @{}; last = 0 } }
+                elseif ($seen[$id].run -cne $run) {
+                    # 工具重新啟動過。Code Flow 的編號從頭算，之後看到的都是新工作；Git Ref Manager 重新從記錄取編號
+                    $seen[$id].run = $run; $seen[$id].last = 0
+                    if ($id -eq 'git-ref-manager') { $seen[$id].ready = $false }
+                }
+                $r = Get-ToolJobs $id $targets[$id] $Watch.jobs[$id] $seen[$id]
                 $Watch.jobs[$id] = @($r.active)
                 foreach ($e in @($r.ended)) { [void]$Watch.ended.Add([pscustomobject]@{ tool = $id; job = $e }) }
                 $Watch.state[$id] = @{ ok = $true; at = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds(); since = 0L }
