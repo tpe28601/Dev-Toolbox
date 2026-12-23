@@ -917,8 +917,9 @@ function renderMetrics() {
   const upd = tools.filter((t) => updateOffer(t));
   const pending = tools.some((t) => t.canUpdate && updateChecks.get(t.id)?.pending);
   const acts = ((state.activity && state.activity.result) || []).filter((a) => a.time >= todayStart());
-  const fails = acts.filter((a) => a.status === 'fail').length;
-  const warns = acts.filter((a) => a.status === 'warn').length;
+  // 今天的數字由 Hub 算（清單只有最近 40 筆，工作多時會少算）；舊伺服器沒有就用清單算
+  const today = state.activity?.today || { total: acts.length, fail: acts.filter((a) => a.status === 'fail').length, warn: acts.filter((a) => a.status === 'warn').length };
+  const { total, fail: fails, warn: warns } = today;
   const metric = (tone, label, value, sub, onClick, title) => {
     const m = el(onClick ? 'button' : 'div', 'tb-metric' + (tone ? ` tb-metric--${tone}` : ''));
     if (onClick) { m.type = 'button'; m.addEventListener('click', onClick); }
@@ -933,7 +934,7 @@ function renderMetrics() {
     metric(upd.length ? 'warn' : '', '可以更新', pending && !upd.length ? '…' : upd.length,
       upd.length ? upd.map((t) => `${t.name} v${updateOffer(t).version}`).join('、') : (pending ? '檢查中' : '都是最新版'),
       upd.length ? () => { state.page = 'manage'; setUrl(); renderAll(); } : null, upd.length ? '到管理工具更新' : ''),
-    metric('', '今天的工作', acts.length, acts.length ? `${acts.length - fails - warns} 成功${warns ? ` · ${warns} 有略過` : ''}` : '今天還沒有工作'),
+    metric('', '今天的工作', total, total ? `${total - fails - warns} 成功${warns ? ` · ${warns} 有略過` : ''}` : '今天還沒有工作'),
     metric(fails ? 'danger' : '', '今天失敗', fails, fails ? '看下方「最近的工作」' : '沒有失敗'),
   );
 }

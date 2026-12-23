@@ -738,8 +738,9 @@ function Get-RuntimeDetail($t) {
     return "Python（$tag）"
 }
 
-function Read-JsonlTail([string]$Path, [int]$Count, [switch]$Head) {
-    # 讀 jsonl 的最新 N 筆（預設檔尾＝最新；OCM 的歷史檔最新在前，用 -Head）。
+function Read-JsonlTail([string]$Path, [int]$Count, [scriptblock]$TimeOf, [long]$Since, [switch]$Head) {
+    # 讀 jsonl 的最新 N 筆，加上 $Since（epoch ms）之後的全部，今天的統計才不會少算（預設檔尾＝最新；OCM 的歷史檔最新在前，用 -Head）。
+    # $TimeOf：回傳一筆的時間（epoch ms），-1＝不列入。
     # 用 FileShare.ReadWrite 開啟，工具正在附掛寫入時也能讀；單行解析壞了略過。
     if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return @() }
     $lines = $null
@@ -752,13 +753,18 @@ function Read-JsonlTail([string]$Path, [int]$Count, [switch]$Head) {
         $lines = [System.Text.Encoding]::UTF8.GetString($bytes) -split "`n"
         if ($lines.Count -gt 0) { $lines[0] = $lines[0].TrimStart([char]0xFEFF) }   # 防 BOM 殘留
     } catch { return @() }
-    $out = @()
+    $out = New-Object Collections.ArrayList
     if ($Head) { $idx = 0; $dir = 1; $stop = $lines.Count }
     else { $idx = $lines.Count - 1; $dir = -1; $stop = -1 }
-    while ($out.Count -lt $Count -and $idx -ne $stop) {
+    while ($idx -ne $stop) {
         $ln = (([string]$lines[$idx]) -replace "`r", '').Trim()
-        if ($ln) { try { $out += ($ln | ConvertFrom-Json) } catch { } }
         $idx += $dir
+        if (-not $ln) { continue }
+        try { $rec = $ln | ConvertFrom-Json } catch { continue }
+        $time = & $TimeOf $rec
+        if ($time -lt 0) { continue }
+        if ($out.Count -ge $Count -and $time -lt $Since) { break }
+        [void]$out.Add($rec)
     }
     return $out
 }
@@ -775,16 +781,24 @@ function Cut-Text([string]$s, [int]$Max) {
     return $s.Substring(0, $Max - 1) + [char]0x2026
 }
 
+$script:ActivityCache = $null
 function Get-Activity([int]$Limit) {
     # 聚合各工具真實工作歷史：直接讀 dataDir 的 history.jsonl（工具沒啟動也查得到）。
     # 只列有操作記錄概念的工具：Build Runner（建置）、Git Ref Manager（同步等 job）、
     # Agents Cfg Manager（打包／解開／複製）。歸一化成 {tool,title,detail,time,status}。
     $items = @()
-    if (-not $env:LOCALAPPDATA) { return [pscustomobject]@{ ok = $true; result = @() } }
-    $base = Join-Path $env:LOCALAPPDATA 'DevToolbox'
+    if (-not $env:DEVTOOLBOX_DATA -and -not $env:LOCALAPPDATA) { return [pscustomobject]@{ ok = $true; result = @() } }
+    $base = Get-ToolDataRoot
+    $today = ([DateTimeOffset](Get-Date).Date).ToUnixTimeMilliseconds()
+    # 總覽每幾秒會查一次：檔案沒變就用上次的結果
+    $stamp = "$today|$Limit" + -join @(foreach ($id in 'build-runner', 'git-ref-manager', 'agents-cfg-manager') {
+        $fi = New-Object IO.FileInfo (Join-Path $base "$id\history.jsonl")
+        if ($fi.Exists) { "|$($fi.Length),$($fi.LastWriteTimeUtc.Ticks)" } else { '|' }
+    })
+    if ($script:ActivityCache -and $script:ActivityCache.Stamp -ceq $stamp) { return $script:ActivityCache.View }
 
     # Build Runner：state success/failed/stopped，時間為 UTC ISO
-    foreach ($h in @(Read-JsonlTail (Join-Path $base 'build-runner\history.jsonl') 30)) {
+    foreach ($h in @(Read-JsonlTail (Join-Path $base 'build-runner\history.jsonl') 30 { param($r) ConvertTo-TimeMs ([string]$r.endedAt) } $today)) {
         $st = switch ($h.state) { 'success' { 'ok' } 'stopped' { 'warn' } 'failed' { 'fail' } default { 'warn' } }
         $title = Cut-Text (@(@($h.workspace, $h.recipe) | Where-Object { $_ }) -join ' · ') 90
         if (-not $title) { $title = '建置' }
@@ -802,8 +816,9 @@ function Get-Activity([int]$Limit) {
     }
 
     # Git Ref Manager：job 歷史，state Done/Failed（Running 不會落盤），時間為本地 'yyyy-MM-dd HH:mm:ss'
-    foreach ($h in @(Read-JsonlTail (Join-Path $base 'git-ref-manager\history.jsonl') 30)) {
-        if ($h.kind -eq 'sync-preview') { continue }   # 預覽不是實際工作，不進時間軸
+    foreach ($h in @(Read-JsonlTail (Join-Path $base 'git-ref-manager\history.jsonl') 30 {
+        param($r) if ($r.kind -eq 'sync-preview') { -1 } else { ConvertTo-TimeMs ([string]$r.endedAt) }   # 預覽不是實際工作，不進時間軸
+    } $today)) {
         $kindCn = switch ($h.kind) {
             'sync-apply'    { '本地同步' }
             'sync-preview'  { '同步預覽' }
@@ -843,7 +858,7 @@ function Get-Activity([int]$Limit) {
     }
 
     # Agents Cfg Manager：欄位自帶 status，檔案最新在前 → 讀檔頭
-    foreach ($h in @(Read-JsonlTail (Join-Path $base 'agents-cfg-manager\history.jsonl') 30 -Head)) {
+    foreach ($h in @(Read-JsonlTail (Join-Path $base 'agents-cfg-manager\history.jsonl') 30 { param($r) ConvertTo-TimeMs ([string]$r.time) } $today -Head)) {
         $actCn = switch ($h.action) {
             'pack'   { '打包設定檔' }
             'unpack' { '解開設定檔' }
@@ -871,7 +886,11 @@ function Get-Activity([int]$Limit) {
         $last = if ($mine.Count) { $mine[0] } else { $null }   # 直接放空管線會變成 {}，前端會當成有記錄
         [pscustomobject]@{ id = $id; last = $last }
     }
-    return [pscustomobject]@{ ok = $true; result = @($items | Select-Object -First $Limit); tools = @($tools) }
+    $mine = @($items | Where-Object { $_.time -ge $today })
+    $view = [pscustomobject]@{ ok = $true; result = @($items | Select-Object -First $Limit); tools = @($tools)
+        today = [pscustomobject]@{ total = $mine.Count; warn = @($mine | Where-Object status -EQ 'warn').Count; fail = @($mine | Where-Object status -EQ 'fail').Count } }
+    $script:ActivityCache = @{ Stamp = $stamp; View = $view }
+    return $view
 }
 
 # ui-kit.css 第一行的版本（「/* ui-kit 4.0.0 — …」）；依檔案時間快取，輪詢時不重複讀檔
