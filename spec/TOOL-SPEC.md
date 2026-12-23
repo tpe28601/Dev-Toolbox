@@ -154,6 +154,7 @@ PowerShell 工具的 Web 伺服器請用 `System.Net.HttpListener`（http.sys）
    - `X-Content-Type-Options: nosniff`
    - `Content-Security-Policy: frame-ancestors 'self' <Hub 位址的 127.0.0.1 與 localhost 兩種寫法>`
    - `Referrer-Policy: no-referrer`
+   - `Origin-Agent-Cluster: ?1`（所有回應都要帶；讓瀏覽器分開執行各工具，一個工具忙碌時不會拖慢 Hub 和其他工具）
 6. 靜態檔案用寫死的白名單，不用路徑拼接。
 7. 刪除、覆蓋等不可逆動作由後端確認（請求帶 `confirm`），不能只靠前端 `confirm()`。
 8. 外部程式一律用參數陣列呼叫，不經 shell 字串。
