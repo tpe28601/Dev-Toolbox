@@ -88,7 +88,10 @@ function Get-ToolJobs([string]$ToolId, [string]$Url, $Before, $Seen = @{}) {
                     try { $r = Get-JobJson "$Url/api/jobs?id=$n&cursor=2147483647" }
                     catch {
                         $reply = $_.Exception.GetBaseException().Response
-                        if (-not $reply -or [int]$reply.StatusCode -ne 404) { throw }
+                        if (-not $reply -or [int]$reply.StatusCode -ne 404) {
+                            if ($ended.Count) { break }   # 先把已經查到的結果交出去，沒查到的下一輪再查
+                            throw
+                        }
                         if ($j -and [int]$j.id -gt $n) { continue }   # 太舊、工具已經清掉的
                         break
                     }
