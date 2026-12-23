@@ -34,9 +34,17 @@ function Invoke-ToolHttp([string]$Url, [string]$Method, [int]$TimeoutMs) {
     } catch { return $null }
 }
 
+# 沒有 /api/shutdown 的工具，不能請它自己關閉。Code Flow 只有建立索引時有工作在跑，
+# 更新前的確認視窗已經列出來，所以和按「停止」一樣直接結束它。
+$script:NoShutdownTools = @('code-flow')
+
 # 請工具自己關閉並等它結束；沒有在期限內結束就回傳 $false，不強制結束
-function Stop-RunningTool([string]$Url, [int]$ProcessId) {
+function Stop-RunningTool([string]$Url, [int]$ProcessId, [string]$Id) {
     try { $proc = [Diagnostics.Process]::GetProcessById($ProcessId) } catch { return $true }   # 已經不在了
+    if ($script:NoShutdownTools -ccontains $Id) {
+        try { & taskkill.exe /T /F /PID $ProcessId 2>&1 | Out-Null } catch { }
+        return $proc.WaitForExit(5000)
+    }
     [void](Invoke-ToolHttp "$Url/api/shutdown" 'POST' 1500)
     return $proc.WaitForExit(5000)
 }
@@ -94,7 +102,7 @@ function Invoke-ToolUpdate($Tool, $Offer, [bool]$RestartConfirmed) {
     $before = {
         if ($running) {
             # Let update fail if the tool refuses to stop, without force-killing active work.
-            if (-not (Stop-RunningTool $running.url $running.pid)) { throw '這個工具沒有自己關閉，版本沒有變。請先按「停止」，再試一次。' }
+            if (-not (Stop-RunningTool $running.url $running.pid $id)) { throw '這個工具沒有自己關閉，版本沒有變。請先按「停止」，再試一次。' }
             [void](Invoke-HubMain 'stopped')
             $state.stopped = $true
         }
@@ -106,7 +114,7 @@ function Invoke-ToolUpdate($Tool, $Offer, [bool]$RestartConfirmed) {
             $started = Invoke-HubMain 'start'
             $health = Invoke-ToolHttp "$($started.url)/api/health" 'GET' 2000
             if (-not $health.ok -or $health.id -cne $id) {
-                if (-not (Stop-RunningTool $started.url $started.pid)) {
+                if (-not (Stop-RunningTool $started.url $started.pid $id)) {
                     try { & taskkill.exe /T /F /PID $started.pid 2>&1 | Out-Null } catch { }
                 }
                 [void](Invoke-HubMain 'stopped')
