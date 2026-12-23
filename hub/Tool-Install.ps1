@@ -43,6 +43,8 @@ function Stop-RunningTool([string]$Url, [int]$ProcessId) {
 
 function Invoke-HubUpdate($Tool, $Offer) {
     $state = @{ process = $null; url = $null }
+    $runFile = Join-Path $DataDir 'hub.json'
+    $runBefore = try { [IO.File]::ReadAllText($runFile) } catch { $null }
     $result = Install-ToolRelease $ToolUpdateStore $Tool $Offer {} {
         $dir = Resolve-ToolUpdateDir $ToolUpdateStore $Tool.Id $Tool.Version $Tool.Dir
         $entry = Join-Path $dir 'hub\Hub-Web.ps1'
@@ -53,9 +55,9 @@ function Invoke-HubUpdate($Tool, $Offer) {
             -WindowStyle Hidden -PassThru -RedirectStandardOutput "$log.out" -RedirectStandardError "$log.err"
         $deadline = (Get-Date).AddSeconds(25)
         while ((Get-Date) -lt $deadline -and -not $state.process.HasExited) {
-            $line = Get-Content -LiteralPath "$log.out" -TotalCount 1 -ErrorAction SilentlyContinue
-            if ($line -match '^READY (http://127\.0\.0\.1:\d+)$') {
-                $url = $Matches[1]
+            $ready = Get-Content -LiteralPath "$log.out" -ErrorAction SilentlyContinue | Where-Object { $_ -match '^READY http://127\.0\.0\.1:\d+$' } | Select-Object -First 1
+            if ($ready) {
+                $url = $ready.Substring(6)
                 $health = Invoke-ToolHttp "$url/api/health" 'GET' 1000
                 if ($health.ok -and $health.id -ceq $Tool.Id -and $health.version -ceq $Offer.version -and $health.pid -eq $state.process.Id) {
                     $state.url = $url
@@ -66,6 +68,8 @@ function Invoke-HubUpdate($Tool, $Offer) {
         }
         throw "新版 Hub 啟動失敗，請查看 $log.err"
     } {
+        # 新 Hub 啟動時已改寫 hub.json；先改回來再停掉它，通知區圖示才不會以為 Hub 意外結束
+        if ($null -ne $runBefore) { try { [IO.File]::WriteAllText($runFile, $runBefore) } catch { } }
         if ($state.process -and -not $state.process.HasExited) { Stop-Process -Id $state.process.Id -Force }
     }
     # 新 Hub 會接手原本的 port；接不到時頁面改開 url（它目前的網址）

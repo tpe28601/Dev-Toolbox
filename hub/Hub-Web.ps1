@@ -2228,8 +2228,6 @@ foreach ($k in $keptTools) {
     try { $null = $k.Proc.Handle } catch { }   # 結束後才讀得到 ExitCode
     $script:ToolProcs[$k.Id] = @{ Proc = $k.Proc; Port = $k.Port; Url = "http://127.0.0.1:$($k.Port)"; OutFile = $k.OutFile; ErrFile = $k.ErrFile
         StartedAt = $k.Proc.StartTime; Keep = $true; Origin = $k.Origin }
-    Write-Host "接回仍在執行的工具：$($k.Id)（port $($k.Port)）" -ForegroundColor Gray
-    if ($k.Origin -cne "http://127.0.0.1:$Port") { Write-Host "  Hub 的網址和當時不同，$($k.Id) 要停止再啟動一次，畫面才能嵌在 Hub 裡。" -ForegroundColor Yellow }
 }
 # 給通知區圖示（Hub-Tray.ps1）找到執行中的 Hub；正常關閉時刪除，留著就代表 Hub 是意外結束。
 $script:RunFile = Join-Path $script:DataDir 'hub.json'
@@ -2242,6 +2240,12 @@ if ($TakeOverPort -gt 0 -and $TakeOverPort -ne $Port) {
 Write-HubRunFile
 [Console]::Out.WriteLine("READY http://127.0.0.1:$Port")
 [Console]::Out.Flush()
+# READY 必須是第一行：更新 Hub 時，舊 Hub 只看第一行來判斷新 Hub 有沒有啟動成功
+$finalPort = if ($script:TakeOver) { $TakeOverPort } else { $Port }
+foreach ($k in $keptTools) {
+    Write-Host "接回仍在執行的工具：$($k.Id)（port $($k.Port)）" -ForegroundColor Gray
+    if ($k.Origin -cne "http://127.0.0.1:$finalPort") { Write-Host "  Hub 的網址和當時不同，$($k.Id) 要停止再啟動一次，畫面才能嵌在 Hub 裡。" -ForegroundColor Yellow }
+}
 
 $url = "http://127.0.0.1:$Port"
 Write-Host '===============================================' -ForegroundColor Cyan
