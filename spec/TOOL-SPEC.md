@@ -187,6 +187,7 @@ PowerShell 工具的 Web 伺服器請用 `System.Net.HttpListener`（http.sys）
 - 工具專屬樣式寫在自己的 css，不改 ui-kit 複本；顏色一律用 `--tb-*` token（可定義自己的短名稱當別名），不要寫死色碼，深淺色與強調色才會一致。
 - 主題：`<head>` 內、css 之後同步載入 `tb-theme.js`，由它設定 `<html data-theme="light|dark">` 與 `data-accent`。優先順序：網址參數 `?theme=light|dark|system&accent=blue|green|violet|orange|rose` > 工具自己記住的選擇 > 跟隨系統＋藍色。
 - Hub 切換主題時，會對 iframe 送 `postMessage({ type: 'tb-theme', mode, accent })`；`tb-theme.js` 已處理，工具不必重新載入。工具自己的主題鈕請用 `TbTheme.set()`，並監聽 `tb-theme-change` 事件更新按鈕。
+- 全螢幕時要收 Esc、Win 等按鍵：內嵌頁不能自己呼叫 `navigator.keyboard.lock()`，在 `fullscreenchange` 後對 `window.parent` 送 `{ type: 'toolbox:keyboard-lock', on: true }`，Hub 會回 `{ type: 'toolbox:keyboard-locked', ok }`；不用時送 `on: false`，離開全螢幕時 Hub 也會自動解除。舊版 Hub 不會回覆，工具要自己設逾時。
 - 圖標：統一用 Lucide（`tb-icons.js`，ISC 授權），寫 `<i data-tb-icon="名稱" data-anim="spin|bounce|wiggle|pop|nudge|draw">`，或在 JS 用 `TbIcons.svg(名稱)`。不要再混用其他圖標集。
 - 互動：按鈕、清單列、卡片滑過時要有邊框或光暈變化，圖標可搭配上面的小動畫；尊重 `prefers-reduced-motion`。
 - 窄視窗：寬度縮到 400px 仍不能出現整頁水平捲動或內容被切掉；側欄先縮成圖標列，再改成頂部橫列（`tb-shell` 已內建）。

@@ -386,6 +386,7 @@ async function loadFrame(t, rec) {
 function destroyFrame(id) {
   const rec = frames.get(id);
   if (!rec) return;
+  if (keyLock === rec) releaseKeyLock();
   rec.panel.remove();   // 移出 DOM 即卸載 iframe
   frames.delete(id);
 }
@@ -397,6 +398,32 @@ function syncFrames() {
     if (!t || !t.running || t.running.url !== rec.url) destroyFrame(id);
   }
 }
+
+// 鍵盤鎖定：瀏覽器只准最外層的頁面鎖定鍵盤（Esc、Win 等），內嵌的工具要請 Hub 代為鎖定。
+// 工具送 { type:'toolbox:keyboard-lock', on }，Hub 回 { type:'toolbox:keyboard-locked', ok }。
+// 只在那個工具的畫面正在全螢幕時有效；離開全螢幕、換成別的畫面全螢幕、工具畫面移除時就解除。
+let keyLock = null;   // 目前要求鎖定的 frame 記錄
+function releaseKeyLock() {
+  keyLock = null;
+  navigator.keyboard?.unlock?.();
+}
+window.addEventListener('message', async (ev) => {
+  if (!ev.data || ev.data.type !== 'toolbox:keyboard-lock') return;
+  const rec = [...frames.values()].find((r) => r.frame.contentWindow === ev.source && r.origin === ev.origin);
+  if (!rec) return;
+  if (ev.data.on !== true) { if (keyLock === rec) releaseKeyLock(); return; }
+  let ok = false;
+  if (navigator.keyboard?.lock && document.fullscreenElement === rec.frame) {
+    keyLock = rec;
+    try { await navigator.keyboard.lock(); ok = keyLock === rec; } catch (_) { /* 瀏覽器不准：回報失敗 */ }
+    if (!ok && keyLock === rec) keyLock = null;
+    if (!keyLock) navigator.keyboard.unlock();   // 等待期間已經離開全螢幕
+  }
+  rec.frame.contentWindow?.postMessage({ type: 'toolbox:keyboard-locked', ok }, rec.origin);
+});
+document.addEventListener('fullscreenchange', () => {
+  if (keyLock && document.fullscreenElement !== keyLock.frame) releaseKeyLock();
+});
 
 // 主題變更：广播給所有 frame（含隱藏中的，切回來時也是正確主題）
 function postThemeToFrames() {
