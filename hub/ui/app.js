@@ -426,6 +426,17 @@ document.addEventListener('fullscreenchange', () => {
   if (keyLock && document.fullscreenElement !== keyLock.frame) releaseKeyLock();
 });
 
+// 工具畫面裡按 Ctrl+K：按鍵只會送到工具，由工具的 tb-theme.js 送 { type:'toolbox:palette' } 請 Hub 開指令面板。
+// 全螢幕時面板會被蓋住，不開。
+window.addEventListener('message', (ev) => {
+  if (!ev.data || ev.data.type !== 'toolbox:palette' || document.fullscreenElement) return;
+  const rec = [...frames.values()].find((r) => r.frame.contentWindow === ev.source && r.origin === ev.origin);
+  if (!rec || document.querySelector('dialog[open]') || !els.confirmBackdrop.classList.contains('tb-hidden')) return;
+  openPalette();
+  // 沒選東西就關掉時，焦點還給工具，可以接著打字
+  $('palette').addEventListener('close', () => { if (document.activeElement === document.body) rec.frame.focus(); }, { once: true });
+});
+
 // 主題變更：广播給所有 frame（含隱藏中的，切回來時也是正確主題）
 function postThemeToFrames() {
   for (const rec of frames.values()) sendFrameTheme(rec);
@@ -2930,7 +2941,7 @@ $('palette').addEventListener('click', (ev) => { if (ev.target === $('palette'))
 document.addEventListener('keydown', (ev) => {
   if ((ev.ctrlKey || ev.metaKey) && !ev.altKey && !ev.shiftKey && ev.key.toLowerCase() === 'k') {
     ev.preventDefault();
-    openPalette();
+    if (!ev.repeat) openPalette();   // 按住不放時不要一直開關
   }
 });
 $('navSearch').addEventListener('click', openPalette);
