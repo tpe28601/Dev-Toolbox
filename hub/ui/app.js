@@ -2097,9 +2097,11 @@ async function confirmToolCleanup(t, action) {
 $('resetHubSettings').addEventListener('click', async () => {
   if (!await confirmDialog('重設 Hub 設定', '清除 Hub 的外觀、Python 路徑、匯入登記、網站連結與顯示設定。已安裝的程式與工具資料會保留。', { label: '重設', danger: true })) return;
   try {
+    lookReady = false;   // 重新載入前不要把目前的外觀存回去
+    clearTimeout(lookTimer);
     await apiPost('/api/settings/reset', { confirm: true });
     try {
-      for (const key of ['tb.theme', 'tb.accent', 'hub.bg', 'hub.bgStrength', 'hub.selected']) localStorage.removeItem(key);
+      for (const key of ['tb.theme', 'tb.accent', 'tb.style', 'hub.bg', 'hub.bgStrength', 'hub.side', 'hub.setTab', 'hub.selected']) localStorage.removeItem(key);
     } catch (_) { /* Browser storage may be unavailable. */ }
     location.replace('?page=settings');
   } catch (error) { toast('danger', error.message); }
