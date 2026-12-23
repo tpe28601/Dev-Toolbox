@@ -114,7 +114,7 @@ function Get-ToolJobs([string]$ToolId, [string]$Url, $Before, $Seen = @{}) {
 }
 
 # 背景迴圈。$Watch：targets（主迴圈給的 id → 網址）、runs（id → 這次執行的代號，重新啟動會變）、jobs（id → 進行中的工作）、ended（剛結束的工作，主迴圈取走）、
-# state（id → @{ ok; at＝最後一次查到的時間; since＝開始查不到的時間 }，epoch ms）、ask／done（要求立刻查一輪的編號）、stop
+# state（id → @{ ok; at＝最後一次查到的時間; since＝開始查不到的時間; round＝查到時的 ask }，epoch ms）、ask／done（要求立刻查一輪的編號）、stop
 function Invoke-JobWatch($Watch) {
     $seen = @{}   # id → @{ run; ready; done; last }
     while (-not $Watch.stop) {
@@ -135,7 +135,7 @@ function Invoke-JobWatch($Watch) {
                 $r = Get-ToolJobs $id $targets[$id] $Watch.jobs[$id] $seen[$id]
                 $Watch.jobs[$id] = @($r.active)
                 foreach ($e in @($r.ended)) { [void]$Watch.ended.Add([pscustomobject]@{ tool = $id; job = $e }) }
-                $Watch.state[$id] = @{ ok = $true; at = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds(); since = 0L }
+                $Watch.state[$id] = @{ ok = $true; at = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds(); since = 0L; round = $asked }
             } catch {
                 # 忙碌或正在關閉：保留上一次的結果並記下查不到，畫面會標示過期
                 $last = $Watch.state[$id]

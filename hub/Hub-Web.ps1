@@ -619,6 +619,7 @@ function Step-ToolStop($St) {
 # 查詢在背景（Tool-Jobs.ps1），主迴圈只更新要查的工具、收下結果。
 # 要通知的事寫進 DataDir\hub-events.json，由通知區圖示（Hub-Tray.ps1）顯示；頁面關著或在背景時也收得到。
 $script:JobWatch = $null
+$script:JobsOverdue = 0            # 最後一次等到逾時的重查編號
 $script:ExternalToolUrls = @{}     # 在 Hub 外啟動的工具，由 Get-ToolsView 更新
 $script:EventsFile = Join-Path $script:DataDir 'hub-events.json'
 $script:EventItems = @()
@@ -643,18 +644,24 @@ function Get-ActiveJobs([string]$Id) {
 function Get-JobsInfo([string]$Id) {
     $s = if ($script:JobWatch) { $script:JobWatch.Data.state[$Id] }
     if (-not $s) { return [pscustomobject]@{ status = ''; at = 0L } }
-    $status = if ($s.ok) { 'ok' } elseif ([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() - $(if ($s.at) { $s.at } else { $s.since }) -lt 10000) { 'retry' } elseif ($s.at) { 'stale' } else { 'unknown' }
+    # 要求重查卻等到逾時：在那之後還沒查到的都算舊資料，不能當成沒有工作
+    $status = if ($s.ok -and [int]$s.round -lt $script:JobsOverdue) { 'stale' } elseif ($s.ok) { 'ok' } elseif ([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() - $(if ($s.at) { $s.at } else { $s.since }) -lt 10000) { 'retry' } elseif ($s.at) { 'stale' } else { 'unknown' }
     return [pscustomobject]@{ status = $status; at = [long]$s.at }
 }
 
-# 要求背景立刻重查一輪；Test-JobsFresh 回傳查完了沒（工具都沒回應時最多等 10 秒）
+# 要求背景立刻重查一輪；Test-JobsFresh 回傳查完了沒（工具都沒回應時最多等 10 秒，之後沒查到的工具在 Get-JobsInfo 算過期）
 function Request-JobsFresh {
     $script:NextWatchStep = [datetime]::MinValue
     Step-ToolWatch   # 先更新要查的工具清單
     $script:JobWatch.Data.ask++
     return @{ Number = $script:JobWatch.Data.ask; Deadline = (Get-Date).AddSeconds(10) }
 }
-function Test-JobsFresh($Ask) { return ($script:JobWatch.Data.done -ge $Ask.Number -or (Get-Date) -gt $Ask.Deadline) }
+function Test-JobsFresh($Ask) {
+    if ($script:JobWatch.Data.done -ge $Ask.Number) { return $true }
+    if ((Get-Date) -le $Ask.Deadline) { return $false }
+    $script:JobsOverdue = [Math]::Max($script:JobsOverdue, [int]$Ask.Number)
+    return $true
+}
 
 function Add-HubEvent([string]$Kind, [string]$Status, [string]$ToolId, [string]$Title, [string]$Text) {
     $last = if ($script:EventItems.Count) { [long]$script:EventItems[-1].seq } else { 0L }
