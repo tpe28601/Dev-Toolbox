@@ -659,3 +659,6 @@ button.hub-act-tool { cursor: pointer; }
 
 /* 連不上 Hub 的提示（每一頁上方） */
 .hub-offline { flex: none; margin: var(--tb-space-1) var(--tb-space-1) var(--tb-space-2); }
+
+/* 工具啟動記錄 */
+.hub-log { height: min(420px, calc(100dvh - 260px)); margin: var(--tb-space-3) 0 0; padding: 12px 14px; overflow: auto; border-radius: var(--tb-radius); background: var(--tb-surface-2); color: var(--tb-text); font: 12px/1.55 var(--tb-mono); white-space: pre-wrap; overflow-wrap: anywhere; }

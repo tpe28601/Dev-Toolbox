@@ -340,17 +340,61 @@ function Invoke-ToolHttp([string]$Url, [string]$Method, [int]$TimeoutMs) {
     } catch { return $null }
 }
 
+# Hub 啟動的工具還在不在；已經結束就從清單拿掉，不是使用者要它停的就記下來並通知
+$script:ToolCrashes = @{}     # id → @{ At（epoch ms）; Code }，再次啟動時清掉
+function Test-ToolAlive([string]$Id) {
+    $e = $script:ToolProcs[$Id]
+    try { $e.Proc.Refresh(); if (-not $e.Proc.HasExited) { return $true } } catch { }
+    $script:ToolProcs.Remove($Id)
+    if ($e.Keep) { Save-KeptTools }
+    # 代碼 0 是正常結束（例如在工具自己的視窗關閉）；讀不到代碼時不猜
+    $code = $null
+    try { $code = $e.Proc.ExitCode } catch { }
+    if ($e.Stopping -or (Test-ToolSwitching $Id) -or $null -eq $code -or $code -eq 0) { return $false }
+    $script:ToolCrashes[$Id] = @{ At = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds(); Code = $code }
+    $jobs = @(Get-ActiveJobs $Id | ForEach-Object { $_.title })
+    $text = "結束代碼 $code。點這裡打開 Hub 看記錄。"
+    if ($jobs.Count) { $text = "當時正在進行：$($jobs -join '、')`n$text" }
+    Add-HubEvent 'crash' 'fail' $Id "$(Get-ToolName $Id)：意外結束" $text
+    return $false
+}
+
+# 工具最近一次啟動的輸出（jobs 資料夾裡的 .out／.err），只取最後 200 KB
+function Get-ToolLog([string]$Id) {
+    if ($Id -cnotmatch '^[a-z0-9]+(-[a-z0-9]+)*$') { throw @{ code = 'BAD_ARGS'; message = '工具 ID 不正確' } }
+    $dir = Join-Path $script:DataDir 'jobs'
+    $last = @(Get-ChildItem -LiteralPath $dir -Filter "$Id-*.out" -File -ErrorAction SilentlyContinue |
+        Where-Object { $_.BaseName -match ('^' + [regex]::Escape($Id) + '-\d{8}-\d{6}$') } | Sort-Object Name -Descending) | Select-Object -First 1
+    if (-not $last) { return @{ ok = $true; startedAt = 0; output = ''; errors = '' } }
+    $started = [datetime]::ParseExact($last.BaseName.Substring($Id.Length + 1), 'yyyyMMdd-HHmmss', [Globalization.CultureInfo]::InvariantCulture)
+    return @{ ok = $true; startedAt = ([DateTimeOffset]$started).ToUnixTimeMilliseconds()
+        output = Read-LogTail $last.FullName; errors = Read-LogTail ([IO.Path]::ChangeExtension($last.FullName, '.err')) }
+}
+
+function Read-LogTail([string]$Path) {
+    $max = 200KB
+    try {
+        $fs = New-Object IO.FileStream($Path, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]'ReadWrite, Delete')
+        try {
+            $cut = $fs.Length -gt $max
+            if ($cut) { [void]$fs.Seek(-$max, [IO.SeekOrigin]::End) }
+            $bytes = New-Object byte[] ([int]($fs.Length - $fs.Position))
+            $n = $fs.Read($bytes, 0, $bytes.Length)
+        } finally { $fs.Dispose() }
+    } catch { return '' }
+    # 從中間切開時略過第一個不完整的行。大多是 UTF-8；不是的話用系統編碼（Windows PowerShell 的輸出）
+    $start = if ($cut) { [Array]::IndexOf($bytes, [byte]10) + 1 } else { 0 }
+    try { $text = (New-Object Text.UTF8Encoding($false, $true)).GetString($bytes, $start, $n - $start) }
+    catch { $text = [Text.Encoding]::Default.GetString($bytes, $start, $n - $start) }
+    if ($cut) { $text = "（前面的內容已略過）`n$text" }
+    return $text.TrimStart([char]0xFEFF)
+}
+
 function Get-ToolStatus($t) {
     # 執行中資訊：優先看 Hub 自己spawn 的行程，再探測預設 port 上是否有現成服務。
     if ($script:ToolProcs.ContainsKey($t.Id)) {
         $e = $script:ToolProcs[$t.Id]
-        $alive = $true
-        try { $e.Proc.Refresh(); $alive = -not $e.Proc.HasExited } catch { $alive = $false }
-        if (-not $alive) {
-            $script:ToolProcs.Remove($t.Id)
-            if ($e.Keep) { Save-KeptTools }
-            return $null
-        }
+        if (-not (Test-ToolAlive $t.Id)) { return $null }
         return [pscustomobject]@{ port = $e.Port; url = $e.Url; pid = [int]$e.Proc.Id; managed = $true; keep = [bool]($e.Keep -and (Get-HubSettings).keepTools) }
     }
     if ($t.Installed -and $t.Manifest.web) {
@@ -452,6 +496,8 @@ function Start-ToolBegin([string]$Id) {
             -RedirectStandardOutput $outFile -RedirectStandardError $errFile
     } finally { $env:DEVTOOLBOX_PYTHON = $previousPython; $env:PYTHONPATH = $previousPythonPath }
     if (-not $toolProc) { throw @{ code = 'START_FAILED'; message = "無法啟動 $Id" } }
+    $null = $toolProc.Handle   # 先取得 handle，結束後才讀得到 ExitCode
+    $script:ToolCrashes.Remove($Id)
 
     # 等 READY 行（寫入 logfile）；工具啟動通常 <5 秒，給 30 秒上限
     $script:ToolStarting[$Id] = $true
@@ -509,6 +555,7 @@ function Stop-ToolService([string]$Id) {
 function Stop-ToolBegin([string]$Id) {
     if (-not $script:ToolProcs.ContainsKey($Id)) { return (Stop-ExternalToolBegin $Id) }
     $e = $script:ToolProcs[$Id]
+    $e.Stopping = $true   # 使用者要它停的，不算意外結束
     # 優先請服務自己乾淨關機（TOOL-SPEC POST /api/shutdown），5 秒後還在就殺整棵樹
     $r = Invoke-ToolHttp "$($e.Url)/api/shutdown" 'POST' 1500
     return @{ Id = $Id; Entry = $e; Asked = [bool]($r -and $r.ok); Deadline = (Get-Date).AddSeconds(5) }
@@ -620,6 +667,7 @@ function Format-Elapsed([long]$StartedAt) {
 function Step-ToolWatch {
     if ((Get-Date) -lt $script:NextWatchStep) { return }
     $script:NextWatchStep = (Get-Date).AddSeconds(1)
+    foreach ($id in @($script:ToolProcs.Keys)) { [void](Test-ToolAlive $id) }   # 頁面關著時也要發現工具結束
     $w = $script:JobWatch.Data
     $targets = @{}
     foreach ($id in $script:JobToolIds) {
@@ -869,6 +917,7 @@ function Get-ToolsView {
             desc      = if ($t.Installed) { [string]$t.Manifest.description } else { '' }
             port      = if ($t.Installed -and $t.Manifest.web) { [int]$t.Manifest.web.defaultPort } else { 0 }
             running   = $running
+            crash     = $(if (-not $running -and $script:ToolCrashes.ContainsKey($t.Id)) { [pscustomobject]@{ time = $script:ToolCrashes[$t.Id].At; code = $script:ToolCrashes[$t.Id].Code } } else { $null })
             jobs      = $(if ($running -and $script:JobToolIds -contains $t.Id) { , @(Get-ActiveJobs $t.Id) } else { $null })   # $null＝這個工具不會回報
             uiKit     = $(if ($local) { Get-ToolUiKitVersion $t } else { '' })
         }
@@ -1577,7 +1626,7 @@ function Route-Request($req, $ctx) {
                     ok = $true; id = [string]$script:HubManifest.id; version = [string]$script:HubManifest.version
                     pid = $PID; port = $Port; uptimeSec = [int]((Get-Date) - $script:StartedAt).TotalSeconds
                     # 介面用來判斷伺服器是不是新程式（介面檔更新後、伺服器沒重開時提示）
-                    features = @('cleanup', 'hub-update-status', 'update-progress', 'kit-demo', 'keep-tools', 'show-kit', 'app-window', 'auto-start', 'release-notes', 'tool-versions', 'notify')
+                    features = @('cleanup', 'hub-update-status', 'update-progress', 'kit-demo', 'keep-tools', 'show-kit', 'app-window', 'auto-start', 'release-notes', 'tool-versions', 'notify', 'tool-log')
                     uiKit = Get-UiKitVersion (Join-Path $script:KitDir 'ui-kit.css')
                     runFrom = $script:HubRunFrom
                     updateStorage = if ($script:ToolUpdateStore -eq $script:HubLibraryStore) { 'local' } else { 'portable' }
@@ -1604,6 +1653,11 @@ function Route-Request($req, $ctx) {
             }
             '/api/tools/update/progress' {
                 Send-JsonRaw $ctx ([pscustomobject]@{ ok = $true; job = (Get-UpdateJobView) })
+                return
+            }
+            '/api/tools/log' {
+                $id = if ($req.RawUrl -match '[?&]id=([^&]*)') { [Uri]::UnescapeDataString($Matches[1]) } else { '' }
+                Send-JsonRaw $ctx (Get-ToolLog $id)
                 return
             }
             '/api/cleanup/status' {
@@ -2171,6 +2225,7 @@ if (-not $listener) {
     exit 5
 }
 foreach ($k in $keptTools) {
+    try { $null = $k.Proc.Handle } catch { }   # 結束後才讀得到 ExitCode
     $script:ToolProcs[$k.Id] = @{ Proc = $k.Proc; Port = $k.Port; Url = "http://127.0.0.1:$($k.Port)"; OutFile = $k.OutFile; ErrFile = $k.ErrFile
         StartedAt = $k.Proc.StartTime; Keep = $true; Origin = $k.Origin }
     Write-Host "接回仍在執行的工具：$($k.Id)（port $($k.Port)）" -ForegroundColor Gray

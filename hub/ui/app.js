@@ -247,10 +247,11 @@ function peekUpdates() {
 }
 function navDotState(t) {
   const s = toolState(t);
+  if (s === 'stopped' && t.crash) return 'crashed';
   return s === 'stopped' && updateOffer(t) ? 'update' : s;
 }
 const DOT = { busy: 'tb-dot tb-dot--busy', running: 'tb-dot tb-dot--ok', missing: 'tb-dot tb-dot--danger', stopped: 'tb-dot',
-  update: 'tb-dot tb-dot--warn' };
+  update: 'tb-dot tb-dot--warn', crashed: 'tb-dot tb-dot--danger' };
 const BADGE = {
   busy: ['tb-badge tb-badge--accent', '處理中'], running: ['tb-badge tb-badge--ok', '執行中'],
   missing: ['tb-badge tb-badge--danger', '未安裝'], stopped: ['tb-badge', '未啟動'],
@@ -506,6 +507,7 @@ function renderTool() {
     els.toolNote.classList.add('tb-hidden');
     els.phMeta.innerHTML = '';
     els.phStart.classList.add('tb-hidden');
+    $('phLog').classList.add('tb-hidden');
     renderPlaceholder('請選擇工具', '從側邊欄開啟工具，或到「管理工具」新增。', 'layout-dashboard', '');
     showFrame(null);
     return;
@@ -547,11 +549,39 @@ function renderTool() {
   if (!t.installed) hint = `${t.error || '未安裝'}。請執行 Setup.bat。`;
   else if (!t.web && t.cli) hint = '開啟後會在新的終端機視窗執行。';
   else if (state.lastError[t.id]) hint = `上次啟動失敗：${state.lastError[t.id]}`;
+  else if (t.crash) hint = crashText(t);
   renderPlaceholder(t.name, t.desc || '', toolIconHtml(t, { size: 20 }), hint);
   els.phStart.classList.toggle('tb-hidden', !(t.web || t.cli) || !t.installed);
   els.phStart.disabled = !canStart;
   els.phStart.classList.toggle('is-busy', state.busy[t.id] === 'start');
+  $('phLog').classList.toggle('tb-hidden', !(state.lastError[t.id] || t.crash) || !hasFeature('tool-log'));
 }
+
+// ---------- 工具意外結束與啟動記錄 ----------
+function crashText(t) {
+  return `${new Date(t.crash.time).toLocaleString('zh-TW', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false })} 意外結束（結束代碼 ${t.crash.code}）`;
+}
+const logDialog = $('logDialog');
+async function showToolLog(t) {
+  $('logTitle').textContent = `${t.name}：啟動記錄`;
+  $('logSub').textContent = '讀取中…';
+  $('logText').textContent = '';
+  if (!logDialog.open) logDialog.showModal();
+  try {
+    const r = await apiGet(`/api/tools/log?id=${encodeURIComponent(t.id)}`);
+    $('logSub').textContent = r.startedAt ? `${new Date(r.startedAt).toLocaleString('zh-TW', { hour12: false })} 啟動${t.crash ? `，${crashText(t)}` : ''}` : '還沒有從 Hub 啟動過。';
+    $('logText').textContent = [r.errors.trim() && `── 錯誤輸出 ──\n${r.errors.trim()}`, r.output.trim() && `── 一般輸出 ──\n${r.output.trim()}`]
+      .filter(Boolean).join('\n\n') || (r.startedAt ? '這次執行沒有任何輸出。' : '');
+    $('logText').scrollTop = 0;
+  } catch (err) { $('logSub').textContent = `讀取失敗：${err.message}`; }
+}
+$('logClose').addEventListener('click', () => logDialog.close());
+logDialog.addEventListener('click', (ev) => { if (ev.target === logDialog) logDialog.close(); });
+$('logCopy').addEventListener('click', async () => {
+  try { await navigator.clipboard.writeText($('logText').textContent); toast('ok', '已複製記錄'); }
+  catch (_) { toast('danger', '無法複製，請選取文字後按 Ctrl+C'); }
+});
+$('phLog').addEventListener('click', () => { const t = toolById(state.selected); if (t) showToolLog(t); });
 
 // ---------- 進行中的工作（/api/tools 每個工具的 jobs；null＝這個工具不會回報） ----------
 function toolJobs(t) { return (t && t.jobs) || []; }
@@ -637,11 +667,12 @@ function renderDash() {
     ic.innerHTML = toolIconHtml(t, { anim: 'pop' });
     top.appendChild(ic);
     top.appendChild(el('span', 'hub-tool-card__name', t.name));
-    top.appendChild(el('span', DOT[s] + (s === 'running' && !t.running.managed ? ' hub-dot--external' : '')));   // 右上狀態點：綠／藍 pulse／灰／紅（ui-kit tb-dot）；外部啟動為空心
+    top.appendChild(el('span', DOT[s === 'stopped' && t.crash ? 'crashed' : s] + (s === 'running' && !t.running.managed ? ' hub-dot--external' : '')));   // 右上狀態點：綠／藍 pulse／灰／紅（ui-kit tb-dot）；外部啟動為空心
     card.appendChild(top);
 
     let stateText = BADGE[s][1];
     if (s === 'busy') stateText = busyLabel(busy);
+    else if (s === 'stopped' && t.crash) stateText = '意外結束';
     else if (s === 'running' && toolJobs(t).length) stateText = `${toolJobs(t).length} 個工作進行中`;
     card.appendChild(el('div', 'hub-tool-card__state', stateText));
 
@@ -649,6 +680,7 @@ function renderDash() {
     if (s === 'running') sub = `127.0.0.1:${t.running.port} · v${t.version}${t.running.managed ? '' : ' · 外部啟動'}`;
     else if (s === 'busy') sub = t.version ? `v${t.version}` : '';
     else if (s === 'missing') sub = t.error || '未安裝';
+    else if (t.crash) sub = crashText(t);
     else sub = [t.runtimeDetail, t.version ? `v${t.version}` : ''].filter(Boolean).join(' · ');
     card.appendChild(el('div', 'tb-muted tb-small hub-tool-card__sub', sub));
 
@@ -677,6 +709,7 @@ function renderDash() {
         pb.disabled = s !== 'running';
         pb.classList.toggle('is-busy', busy === 'stop');
       }
+      if (s === 'stopped' && t.crash) btn('', '查看記錄', 'file-text', 'pop', () => showToolLog(t));
       const offer = updateOffer(t);
       if (offer && (s === 'stopped' || s === 'running' || busy === 'update')) {
         const ub = btn('hub-btn-update', busy === 'update' ? '更新中…' : `更新 v${offer.version}`, 'download', 'bounce', () => applyUpdate(t));
@@ -773,7 +806,7 @@ function renderActTools() {
     return card;
   }));
   const others = state.tools.filter((t) => DOC_PAGES[t.id] && !sources.some((s) => s.id === t.id)).map((t) => t.name);
-  $('dashActNote').textContent = others.length ? `還不會回報工作：${others.join('、')}` : '';
+  $('dashActNote').textContent = others.length ? `沒有工作記錄可以顯示：${others.join('、')}` : '';
 }
 
 // 時間軸預設只列最新 5 筆，「顯示更多」一次多 10 筆；展開的筆數在輪詢重畫後保留，重新載入才還原
@@ -832,7 +865,8 @@ function renderActivity() {
 
 // 時間軸最上面：進行中的工作
 function renderRunningJobs() {
-  const rows = visibleTools().flatMap((t) => toolJobs(t).map((job) => ({ t, job })));
+  const rows = visibleTools().flatMap((t) => toolJobs(t).map((job) => ({ t, job })))
+    .sort((a, b) => (a.job.state === 'queued') - (b.job.state === 'queued'));   // 排隊中的放後面
   if (!rows.length) return;
   els.dashActs.appendChild(el('li', 'tb-timeline__group', '進行中'));
   for (const { t, job } of rows) {
@@ -2040,6 +2074,7 @@ function renderLibrary() {
       }
       // 官方工具：說明文件、回報問題、在 GitHub 查看（放在一般操作之後、刪除類操作之前）
       if (DOC_PAGES[t.id] && hasFeature('tool-versions')) more.push([t.installed ? '選擇版本…' : '選擇版本安裝…', 'layers', () => showNotes(state.tools.find((x) => x.id === t.id) || t), false]);
+      if (t.installed && t.web && hasFeature('tool-log')) more.push(['啟動記錄', 'file-text', () => showToolLog(state.tools.find((x) => x.id === t.id) || t), false]);
       if (DOC_PAGES[t.id]) more.push(['說明文件', 'book-open', () => openExternal(DOCS_URL + DOC_PAGES[t.id]), false, true]);
       if (/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/.test(t.repo || '')) {
         more.push(['回報問題', 'bug', () => openExternal(`https://github.com/${t.repo}/issues/new`), false, true]);

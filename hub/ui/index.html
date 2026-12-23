@@ -122,6 +122,7 @@
               <div class="tb-callout tb-hidden" id="phCallout"><i data-tb-icon="info"></i><div id="phHint"></div></div>
               <div class="tb-row hub-placeholder__actions">
                 <button class="tb-btn tb-btn--primary" id="phStart" type="button"><i data-tb-icon="play" data-anim="nudge"></i>啟動這個工具</button>
+                <button class="tb-btn tb-hidden" id="phLog" type="button"><i data-tb-icon="file-text"></i>查看記錄</button>
               </div>
             </div>
           </div>
@@ -492,6 +493,16 @@
       <span class="hub-icon-actions__spacer"></span>
       <button class="tb-btn" type="button" id="notesClose">關閉</button>
       <button class="tb-btn tb-btn--primary tb-hidden" type="button" id="notesApply"></button>
+    </div>
+  </dialog>
+  <!-- 工具最近一次啟動的輸出 -->
+  <dialog class="tb-dialog hub-notes-dialog" id="logDialog" aria-labelledby="logTitle">
+    <h2 class="tb-dialog__title" id="logTitle"></h2>
+    <div class="tb-muted tb-small" id="logSub" role="status"></div>
+    <pre class="hub-log" id="logText" tabindex="0"></pre>
+    <div class="tb-dialog__actions">
+      <button class="tb-btn" type="button" id="logCopy"><i data-tb-icon="copy"></i>複製</button>
+      <button class="tb-btn tb-btn--primary" type="button" id="logClose">關閉</button>
     </div>
   </dialog>
   <dialog class="tb-dialog hub-library-dialog" id="installProgress" aria-labelledby="installProgressTitle">
