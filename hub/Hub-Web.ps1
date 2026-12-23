@@ -1894,6 +1894,10 @@ function Route-Request($req, $ctx) {
             $b = Read-JsonBody $req
             if ($b.confirm -isnot [bool] -or -not $b.confirm) { throw @{ code = 'BAD_REQUEST'; message = '請先確認重設。' } }
             if ((Test-UpdateRunning) -or (Test-UpdateQueueRunning)) { throw @{ code = 'UPDATE_BUSY'; message = '正在下載或安裝更新，請等它完成再重設。' } }
+            if ($script:ToolStarting.Count) { throw @{ code = 'ALREADY_STARTING'; message = '有工具正在啟動，請等它完成再重設。' } }
+            # 重設會移除匯入登記：還在執行的匯入工具會從清單消失，之後在 Hub 裡停不掉（和「移除」同樣的限制）
+            $busy = @((Get-ToolLibrary).imports | Where-Object { $_ -and $script:ToolProcs.ContainsKey([string]$_.id) -and (Test-ToolAlive ([string]$_.id)) })
+            if ($busy.Count) { throw @{ code = 'TOOL_RUNNING'; message = "請先停止匯入的工具再重設：$(@($busy.name) -join '、')。" } }
             Save-ToolLibrary ([pscustomobject]@{ imports = @(); links = @(); hidden = @() })
             Save-HubSettings ([pscustomobject]@{ pythonPath = ''; keepTools = $false; showKit = $false; appWindow = $true })
             Set-AutoStart $false
