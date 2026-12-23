@@ -1750,25 +1750,12 @@ function renderLibrary() {
       info.append(el('strong', '', t.name), el('div', 'tb-muted', [category, t.version && 'v' + t.version, t.held && '停在這一版'].filter(Boolean).join(' · ')));
       if (t.error && t.source !== 'catalog') info.append(el('div', 'hub-library-error', t.error));
       if (t.desc || t.path || t.url) info.append(el('div', 'tb-muted', [t.desc, t.path || t.url].filter(Boolean).join(' · ')));
-      // 每列固定五格：[更新] [顯示在 Hub] [更新說明] [主要操作] [⋯ 更多]，上下對齊；用不到的格子留空
+      // 每列固定四格：[更新] [顯示在 Hub] [主要操作] [⋯ 更多]，上下對齊；用不到的格子留空
       const actions = el('div', 'hub-library-actions hub-library-actions--row');
       const slotUpdate = el('div', 'hub-lib-slot hub-lib-slot--update');
       const slotMain = el('div', 'hub-lib-slot hub-lib-slot--main');
       const slotToggle = el('div', 'hub-lib-slot hub-lib-slot--toggle');
       const slotMore = el('div', 'hub-lib-slot hub-lib-slot--more');
-      const slotNotes = el('div', 'hub-lib-slot hub-lib-slot--notes');
-      if (DOC_PAGES[t.id]) {
-        const notes = el('button', 'tb-btn');
-        notes.type = 'button';
-        notes.dataset.focusKey = t.id + ':notes';
-        notes.dataset.notes = t.id;
-        notes.innerHTML = icon('history', { anim: 'spin' });
-        notes.append(document.createTextNode('更新說明'));
-        notes.setAttribute('aria-label', t.name + ' 的更新說明');
-        notes.addEventListener('click', () => showNotes(state.tools.find((x) => x.id === t.id) || t));
-        slotNotes.append(notes);
-        actions.classList.add('has-notes');
-      }
       const more = [];   // [label, iconName, action, danger]
       const offer = t.installed && t.canUpdate ? updateChecks.get(t.id)?.offer : null;
       if (offer) {
@@ -1823,7 +1810,7 @@ function renderLibrary() {
       if (t.source === 'managed') more.push(['解除安裝', 'circle-x', () => confirmToolCleanup(t, 'uninstall'), true]);
       if (t.dataPath) more.push(['清除資料', 'trash-2', () => confirmToolCleanup(t, 'clearData'), true]);
       if (more.length) slotMore.append(moreMenu(t, more));
-      actions.append(slotUpdate, slotToggle, slotNotes, slotMain, slotMore);
+      actions.append(slotUpdate, slotToggle, slotMain, slotMore);
       row.append(glyph, info, actions);
       section.append(row);
     }
