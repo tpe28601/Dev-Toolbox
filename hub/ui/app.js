@@ -1252,8 +1252,9 @@ async function followInstall(job) {
 }
 // 重新開啟頁面時安裝還沒做完：接著顯示進度
 async function resumeInstall() {
-  let job;
-  try { ({ job } = await apiGet('/api/tools/update/progress')); } catch (_) { return; }
+  let job, queue;
+  try { ({ job, queue } = await apiGet('/api/tools/update/progress')); } catch (_) { return; }
+  if (queue && queue.running) { updateQueue = queue; followUpdateQueue(); return; }   // 全部更新還在進行：背景跟著，按「更新中…」看進度
   if (!job || job.state !== 'running') return;
   const id = job.toolId, name = job.name || id;
   state.busy[id] = 'update';
@@ -1532,6 +1533,132 @@ async function applyUpdate(tool) {
     renderAll();
   }
 }
+
+// ---------- 全部更新 ----------
+// 依序安裝在 Hub 背景進行（/api/tools/update/all），關掉視窗也會做完；有工作在進行的工具由 Hub 跳過
+const updateAllDialog = $('updateAllDialog');
+let updateQueue = null;     // 正在看的佇列（Hub 回傳的 queue）；null＝還在選工具
+function updatableTools() { return state.tools.filter((t) => t.canUpdate && t.installed && updateOffer(t)); }
+function renderUpdateAllButton() {
+  const n = updatableTools().length;
+  const running = Boolean(updateQueue && updateQueue.running);
+  $('updateAll').classList.toggle('tb-hidden', !hasFeature('update-all') || (!n && !running));
+  $('updateAllText').textContent = running ? '更新中…' : `全部更新（${n}）`;
+}
+function updateRow(t, version, from) {
+  const li = el('li', 'hub-update-list__row');
+  const text = el('span', 'hub-update-list__text');
+  text.append(el('strong', '', t.name), el('span', 'tb-muted tb-small', `v${from} → v${version}`));
+  li.append(text);
+  return li;
+}
+async function openUpdateAll() {
+  if (updateQueue && updateQueue.running) { renderUpdateQueue(null); updateAllDialog.showModal(); return; }
+  if (askingJobs || updateAllDialog.open) return;
+  await freshTools();
+  updateQueue = null;
+  const tools = updatableTools();
+  if (!tools.length) { toast('info', '沒有要更新的工具。'); return; }
+  $('updateAllList').replaceChildren(...tools.map((t) => {
+    const offer = updateOffer(t), jobs = toolJobs(t).length;
+    const li = updateRow(t, offer.version, t.version);
+    const box = el('input');
+    box.type = 'checkbox';
+    box.value = t.id;
+    box.dataset.version = offer.version;
+    const blocked = t.running && !t.running.managed ? '在 Hub 外啟動，請先關閉'
+      : jobs ? `有 ${jobs} 個工作在進行，這次不更新`
+      : t.running && t.jobs && t.jobsInfo && t.jobsInfo.status !== 'ok' ? '查不到目前的工作狀態，這次不更新' : state.busy[t.id] ? '處理中' : '';
+    box.checked = !blocked;
+    box.disabled = Boolean(blocked);
+    const note = blocked || (t.running ? (t.jobs ? '執行中，會重新啟動' : '執行中，會重新啟動；如果有進行中的工作會被中斷') : packageDetails(offer));
+    li.firstChild.append(el('span', 'tb-small ' + (blocked || (t.running && !t.jobs) ? 'hub-update-list__warn' : 'tb-muted'), note));
+    const label = el('label', 'tb-check hub-update-list__pick');
+    label.append(box, ...li.childNodes);
+    li.append(label);
+    return li;
+  }));
+  $('updateAllSub').textContent = '會一個一個依序安裝，失敗的會改回原本的版本。Hub 自己的更新在設定 › 更新。';
+  $('updateAllClose').textContent = '取消';
+  $('updateAllStart').classList.remove('tb-hidden');
+  syncUpdateAllStart();
+  updateAllDialog.showModal();
+}
+function pickedUpdates() { return [...$('updateAllList').querySelectorAll('input:checked')].map((b) => ({ id: b.value, version: b.dataset.version })); }
+function syncUpdateAllStart() {
+  const n = pickedUpdates().length;
+  $('updateAllStart').disabled = !n;
+  $('updateAllStart').textContent = n ? `更新 ${n} 個工具` : '開始更新';
+}
+const QUEUE_STATE = { wait: ['', '等待中'], check: ['accent', '確認工作狀態'], run: ['accent', '更新中'], done: ['ok', '完成'], skip: ['warn', '已跳過'], fail: ['danger', '失敗'] };
+function renderUpdateQueue(job) {
+  const q = updateQueue, count = (s) => q.rows.filter((r) => r.state === s).length;
+  $('updateAllList').replaceChildren(...q.rows.map((r) => {
+    const li = updateRow(r, r.version, r.from);
+    let [tone, label] = QUEUE_STATE[r.state] || ['', r.state];
+    if (r.state === 'run' && job && job.toolId === r.id) {
+      label = job.stage === 'download' && job.total > 0 ? `下載中 ${Math.min(100, Math.floor(job.received * 100 / job.total))}%` : job.stage === 'verify' ? '驗證檔案中' : '安裝中';
+    }
+    if (r.note) li.firstChild.append(el('span', 'tb-small hub-update-list__warn', r.note));
+    li.append(el('span', 'tb-badge' + (tone ? ` tb-badge--${tone}` : ''), label));
+    return li;
+  }));
+  $('updateAllSub').textContent = q.running ? '可以關掉這個視窗，Hub 會在背景繼續更新。' : queueSummary(q);
+  $('updateAllStart').classList.add('tb-hidden');
+  $('updateAllClose').textContent = '關閉';
+  function queueSummary() {
+    return [`完成 ${count('done')} 個`, count('skip') && `跳過 ${count('skip')} 個`, count('fail') && `失敗 ${count('fail')} 個`].filter(Boolean).join('，') + '。';
+  }
+}
+async function followUpdateQueue() {
+  const finished = new Set();
+  for (let missed = 0; ;) {
+    const q = updateQueue;
+    let job = null;
+    try {
+      const r = await apiGet('/api/tools/update/progress');
+      missed = 0;
+      if (!r.queue || r.queue.id !== q.id) break;
+      updateQueue = r.queue; job = r.job;
+    } catch (_) { if (++missed >= 5) { updateQueue = { ...q, running: false }; break; } }
+    for (const r of updateQueue.rows) {
+      if (r.state === 'run' || r.state === 'check') state.busy[r.id] = 'update';
+      else if (['done', 'skip', 'fail'].includes(r.state) && !finished.has(r.id)) {
+        finished.add(r.id);
+        if (r.state === 'done') { destroyFrame(r.id); releaseLists.delete(r.id); }
+        updateChecks.delete(r.id);
+        delete state.busy[r.id];
+        await refresh();
+      }
+    }
+    renderUpdateQueue(job);
+    renderAll();
+    if (!updateQueue.running) break;
+    await new Promise((resolve) => setTimeout(resolve, 500));
+  }
+  for (const r of updateQueue.rows) if (!finished.has(r.id)) delete state.busy[r.id];
+  await refresh();
+  renderAll();
+  if (!updateAllDialog.open) toast(updateQueue.rows.some((r) => r.state === 'fail') ? 'warn' : 'ok', `全部更新：${$('updateAllSub').textContent}`, 7000);
+}
+$('updateAll').addEventListener('click', openUpdateAll);
+$('updateAllList').addEventListener('change', syncUpdateAllStart);
+$('updateAllClose').addEventListener('click', () => updateAllDialog.close());
+$('updateAllStart').addEventListener('click', async () => {
+  const items = pickedUpdates();
+  $('updateAllStart').disabled = true;
+  try {
+    updateQueue = (await apiPost('/api/tools/update/all', { items })).queue;
+  } catch (err) {
+    updateAllDialog.close();
+    for (const it of items) updateChecks.delete(it.id);   // 多半是檢查結果過期：重查
+    toast('danger', `無法開始更新：${err.message}`, 7000);
+    renderAll();
+    return;
+  }
+  renderUpdateQueue(null);
+  followUpdateQueue();
+});
 
 // ---------- 外觀也存一份在 Hub ----------
 // localStorage 跟著網址（含 port）走，Hub 換 port 時會讀不到。畫面先用 localStorage 的值，
@@ -2020,6 +2147,7 @@ function openLink(t) {
 }
 
 function renderLibrary() {
+  renderUpdateAllButton();
   const rows = state.tools.map(({ id, name, source, hidden, version, held, desc, url, path, dataPath, icon, error, web, cli, installed, canUpdate, repo }) =>
     ({ id, name, source, hidden, version, held, desc, url, path, dataPath, icon, error, web, cli, installed, canUpdate, repo }));
   // 已安裝、可更新的官方工具：檢查有沒有新版（共用工具頁的快取），有就在列上顯示「更新」

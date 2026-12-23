@@ -665,3 +665,11 @@ button.hub-act-tool { cursor: pointer; }
 
 /* 查不到工具的工作狀態 */
 .hub-tool-card__sub--warn { color: var(--tb-warn); }
+
+/* 全部更新 */
+.hub-update-list { margin: var(--tb-space-3) 0 0; padding: 0; list-style: none; max-height: min(420px, calc(100dvh - 260px)); overflow: auto; }
+.hub-update-list__row { display: flex; align-items: center; gap: var(--tb-space-3); padding: 10px 2px; }
+.hub-update-list__row + .hub-update-list__row { border-top: 1px solid var(--tb-border); }
+.hub-update-list__pick { display: flex; align-items: center; gap: var(--tb-space-3); flex: 1; min-width: 0; cursor: pointer; }
+.hub-update-list__text { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.hub-update-list__warn { color: var(--tb-warn); }

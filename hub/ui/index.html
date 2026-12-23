@@ -139,6 +139,7 @@
             </div>
             <div class="hub-head-actions">
               <button class="tb-btn" type="button" id="checkTools" title="立即向 GitHub 查詢所有已安裝的官方工具（平常每小時自動查一次）"><i data-tb-icon="refresh-cw" data-anim="spin"></i>檢查更新</button>
+              <button class="tb-btn tb-hidden" type="button" id="updateAll"><i data-tb-icon="download" data-anim="bounce"></i><span id="updateAllText">全部更新</span></button>
               <button class="tb-btn" type="button" id="importTool"><i data-tb-icon="folder-open" data-anim="bounce"></i>匯入本機工具</button>
               <button class="tb-btn tb-btn--primary" type="button" id="addLink"><i data-tb-icon="plus" data-anim="pop"></i>新增網站連結</button>
             </div>
@@ -503,6 +504,16 @@
     <div class="tb-dialog__actions">
       <button class="tb-btn" type="button" id="logCopy"><i data-tb-icon="copy"></i>複製</button>
       <button class="tb-btn tb-btn--primary" type="button" id="logClose">關閉</button>
+    </div>
+  </dialog>
+  <!-- 全部更新：先選工具，開始後同一個視窗顯示各工具的進度與結果 -->
+  <dialog class="tb-dialog hub-library-dialog" id="updateAllDialog" aria-labelledby="updateAllTitle">
+    <h2 class="tb-dialog__title" id="updateAllTitle">全部更新</h2>
+    <div class="tb-muted tb-small" id="updateAllSub" role="status"></div>
+    <ul class="hub-update-list" id="updateAllList"></ul>
+    <div class="tb-dialog__actions">
+      <button class="tb-btn" type="button" id="updateAllClose">取消</button>
+      <button class="tb-btn tb-btn--primary" type="button" id="updateAllStart">開始更新</button>
     </div>
   </dialog>
   <dialog class="tb-dialog hub-library-dialog" id="installProgress" aria-labelledby="installProgressTitle">
