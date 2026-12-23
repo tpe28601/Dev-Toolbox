@@ -1683,6 +1683,7 @@ $('updateAllStart').addEventListener('click', async () => {
 // ---------- 外觀也存一份在 Hub ----------
 // localStorage 跟著網址（含 port）走，Hub 換 port 時會讀不到。畫面先用 localStorage 的值，
 // 開啟時再對一次 Hub 存的，不同就以 Hub 的為準；Hub 還沒存過就把目前的送過去。
+// 這個網址沒有任何設定時不送：從 0.6.0 更新後會先換到別的 port，送出預設值會蓋掉原本網址的外觀。
 let lookReady = false, lookTimer = 0;
 function currentLook() {
   const { mode, accent, style } = TbTheme.get();
@@ -1707,7 +1708,8 @@ function syncLook(settings) {
     syncBgControls();
   }
   lookReady = true;
-  if (!saved && settings && 'look' in settings) saveLook();
+  const chosen = ['tb.theme', 'tb.accent', 'tb.style', 'hub.bg', 'hub.side'].some((k) => load(k) !== null);
+  if (!saved && chosen && settings && 'look' in settings) saveLook();
 }
 
 // ---------- 設定：外觀 ----------
