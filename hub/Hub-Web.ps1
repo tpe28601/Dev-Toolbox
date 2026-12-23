@@ -999,6 +999,25 @@ function Read-ClientRequest($hctx) {
     [pscustomobject]@{ Method = [string]$r.HttpMethod; RawUrl = [string]$r.RawUrl; Headers = $headers; Body = $body }
 }
 
+# 送出中的回應。寫入在背景進行，主迴圈不等：對方已經斷線時，Windows 要約 10 秒才放棄，
+# 同步寫會讓整個 Hub 跟著停住。慢但正常的連線照常送完，不設時限。
+$script:Sending = New-Object Collections.ArrayList
+
+function Complete-Response($s) {
+    try { $s.Stream.EndWrite($s.Async) } catch { }   # 對方中途斷線
+    try { $s.Response.Close() } catch { try { $s.Response.Abort() } catch { } }
+}
+
+# 主迴圈每一輪呼叫一次：收掉已經送完的回應
+function Step-SendingResponses {
+    for ($i = $script:Sending.Count - 1; $i -ge 0; $i--) {
+        $s = $script:Sending[$i]
+        if (-not $s.Async.IsCompleted) { continue }
+        $script:Sending.RemoveAt($i)
+        Complete-Response $s
+    }
+}
+
 function Send-Response($hctx, [int]$code, [string]$contentType, [byte[]]$bodyBytes, [bool]$FrameSelf = $false) {
     if (-not $bodyBytes) { $bodyBytes = [byte[]]@() }
     # Hub 是頂層頁面：frame-ancestors 'none'；iframe 載入本機工具 port 用 frame-src 放行。
@@ -1006,6 +1025,7 @@ function Send-Response($hctx, [int]$code, [string]$contentType, [byte[]]$bodyByt
     $ancestors = if ($FrameSelf) { "'self'" } else { "'none'" }
     $csp = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-src 'self' http://127.0.0.1:* http://localhost:*; base-uri 'none'; form-action 'none'; frame-ancestors $ancestors"
     $resp = $hctx.Response
+    $started = $false
     try {
         $resp.StatusCode = $code
         $resp.ContentType = $contentType
@@ -1017,10 +1037,14 @@ function Send-Response($hctx, [int]$code, [string]$contentType, [byte[]]$bodyByt
         # 請瀏覽器給這個 origin 獨立的執行緒：工具畫面忙碌時 Hub 不會跟著停住
         $resp.Headers.Add('Origin-Agent-Cluster', '?1')
         $resp.ContentLength64 = $bodyBytes.Length
-        if ($bodyBytes.Length -gt 0) { $resp.OutputStream.Write($bodyBytes, 0, $bodyBytes.Length) }
+        if ($bodyBytes.Length -gt 0) {
+            $stream = $resp.OutputStream
+            $async = $stream.BeginWrite($bodyBytes, 0, $bodyBytes.Length, $null, $null)
+            [void]$script:Sending.Add(@{ Response = $resp; Stream = $stream; Async = $async })
+            $started = $true   # 送完後由 Step-SendingResponses 關閉
+        }
     } finally {
-        try { $resp.OutputStream.Close() } catch { }
-        try { $resp.Close() } catch { }
+        if (-not $started) { try { $resp.Close() } catch { } }
     }
 }
 
@@ -2432,6 +2456,7 @@ try {
             if ($hctx) { Handle-Client $hctx }
         }
         Step-PendingResponses
+        Step-SendingResponses
         Step-UpdateJob
         Step-UpdateQueue
         Step-PortTakeOver
@@ -2445,6 +2470,9 @@ try {
         Remove-Item -LiteralPath $script:UpdateJob.Path -Force -ErrorAction SilentlyContinue
     }
     foreach ($p in @($script:Pending)) { try { $p.H.Response.Abort() } catch { } }
+    # 監聽器一停，還沒送完的回應就會被切斷（包括「關閉 Hub」自己的回應）；已經斷線的不會有結果，所以最多等 3 秒
+    $drain = (Get-Date).AddSeconds(3)
+    while ($script:Sending.Count -and (Get-Date) -lt $drain) { Step-SendingResponses; Start-Sleep -Milliseconds 20 }
     try { $listener.Stop(); $listener.Close() } catch { }
     $keepOnExit = [bool](Get-HubSettings).keepTools
     foreach ($id in @($script:ToolProcs.Keys)) {
