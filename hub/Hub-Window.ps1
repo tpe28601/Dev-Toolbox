@@ -34,14 +34,19 @@ function Show-HubWindow {
     try {
         $p = $w.GetCurrentPattern([Windows.Automation.WindowPattern]::Pattern)
         if ($p.Current.WindowVisualState -eq 'Minimized') { $p.SetWindowVisualState('Normal') }
-        $w.SetFocus()
+        # Edge 的視窗不接受 UI Automation 的 SetFocus，改用 Win32；Windows 不准搶到前面時工作列會閃爍
+        if (-not ('DevToolbox.HubNative' -as [type])) {
+            Add-Type -Namespace DevToolbox -Name HubNative -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetForegroundWindow(System.IntPtr hWnd);'
+        }
+        [void][DevToolbox.HubNative]::SetForegroundWindow([IntPtr]$w.Current.NativeWindowHandle)
         return $true
     } catch { return $false }
 }
 
-function Close-HubWindow {
-    # 只關網頁自己標記為「Hub 已關閉 [代碼]」的獨立視窗
-    foreach ($w in @(Find-HubWindow '^Hub 已關閉 \[[0-9a-f-]{36}\]$')) {
+function Close-HubWindow([switch]$All) {
+    # 平常只關網頁自己標記為「Hub 已關閉 [代碼]」的獨立視窗；從通知區關閉 Hub 時（-All）連開著的 Hub 視窗一起關
+    $pattern = if ($All) { '^(Dev-Toolbox|Hub 已關閉 \[[0-9a-f-]{36}\])$' } else { '^Hub 已關閉 \[[0-9a-f-]{36}\]$' }
+    foreach ($w in @(Find-HubWindow $pattern)) {
         try { $w.GetCurrentPattern([Windows.Automation.WindowPattern]::Pattern).Close() } catch { }
     }
 }

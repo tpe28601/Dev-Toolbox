@@ -17,6 +17,7 @@ if (-not $DataDir) {
 }
 . (Join-Path $PSScriptRoot 'Hub-Window.ps1')
 $script:RunFile = Join-Path $DataDir 'hub.json'
+$script:WindowFile = Join-Path $DataDir 'hub-window.txt'   # 已經為哪一個 Hub 行程開過獨立視窗
 $script:JobsDir = Join-Path $DataDir 'jobs'
 [void][IO.Directory]::CreateDirectory($script:JobsDir)
 
@@ -45,7 +46,7 @@ function Get-HubState {
     if (-not [IO.File]::Exists($script:RunFile)) { return @{ State = 'Closed' } }
     try { $j = [IO.File]::ReadAllText($script:RunFile) | ConvertFrom-Json } catch { return @{ State = 'Busy' } }   # 正在寫入，下次再看
     $p = Get-Process -Id ([int]$j.pid) -ErrorAction SilentlyContinue
-    if ($p -and $p.ProcessName -match '^(powershell|pwsh)$') { return @{ State = 'Running'; Url = [string]$j.url } }
+    if ($p -and $p.ProcessName -match '^(powershell|pwsh)$') { return @{ State = 'Running'; Url = [string]$j.url; Key = "$($j.pid) $($j.url)" } }
     return @{ State = 'Crashed' }
 }
 
@@ -103,8 +104,11 @@ function New-HubIcon {
 function Open-Hub {
     $h = Get-HubState
     if ($h.State -eq 'Running') {
-        if ($script:OpenedUrl -eq $h.Url -and (Show-HubWindow)) { return }   # 視窗還開著就帶到前面，不再多開一個
-        $script:OpenedUrl = $h.Url
+        # 這個 Hub 的視窗還開著就帶到前面，不再多開一個。記在檔案裡，再執行一次 Open-Web.bat 時也知道
+        $opened = ''
+        try { $opened = [IO.File]::ReadAllText($script:WindowFile) } catch { }
+        if ($opened -ceq $h.Key -and (Show-HubWindow)) { return }
+        try { [IO.File]::WriteAllText($script:WindowFile, $h.Key) } catch { }
         $s = Invoke-HubApi $h.Url '/api/settings'
         Open-HubWindow $h.Url ([bool](-not $s -or $s.settings.appWindow))
     } elseif ($script:Phase -eq 'Crashed') { Restart-Hub }
@@ -130,7 +134,8 @@ function Close-Hub {
         if ($stays.Count) { $text += "`n`n會繼續執行：$($stays -join '、')。" }
         if ((Show-Message $text 'OKCancel' 'Warning') -ne 'OK') { return }
     }
-    if (-not (Invoke-HubApi $h.Url '/api/shutdown' 'POST')) { [void](Show-Message 'Hub 沒有回應，請稍後再試。' 'OK' 'Warning') }
+    $script:ClosedHere = $true
+    if (-not (Invoke-HubApi $h.Url '/api/shutdown' 'POST')) { $script:ClosedHere = $false; [void](Show-Message 'Hub 沒有回應，請稍後再試。' 'OK' 'Warning') }
     # 圖示在計時器發現 Hub 已關閉後才消失
 }
 
@@ -178,7 +183,7 @@ function Step-Tray {
     if ($h.State -eq 'Closed') {
         # 在頁面按「關閉 HUB」時，順便關掉它的獨立視窗；標題約 0.6 秒後才改，多找幾次
         $script:Timer.Stop()
-        foreach ($i in 1..6) { Close-HubWindow; Start-Sleep -Milliseconds 400 }
+        foreach ($i in 1..6) { Close-HubWindow -All:$script:ClosedHere; Start-Sleep -Milliseconds 400 }
         Exit-Tray 0
         return
     }
@@ -203,7 +208,7 @@ if (-not $created) {
 
 $script:ExitCode = 0
 $script:EverRan = $false
-$script:OpenedUrl = ''
+$script:ClosedHere = $false
 $script:OpenWhenReady = -not $NoWindow
 $script:Tray = New-Object Windows.Forms.NotifyIcon
 try {
