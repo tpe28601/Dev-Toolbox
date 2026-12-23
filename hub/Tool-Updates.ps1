@@ -471,6 +471,14 @@ function Write-ActiveToolVersion([string]$ToolStore, [string]$Version, [string]$
     } else { [IO.File]::Move($pending, $pointer) }
 }
 
+# 剛結束的程序可能還占用檔案幾秒，搬不動時再試
+function Move-ToolDirectory([string]$From, [string]$To) {
+    for ($try = 1; ; $try++) {
+        try { [IO.Directory]::Move($From, $To); return }
+        catch { if ($try -ge 10) { throw }; Start-Sleep -Milliseconds 300 }
+    }
+}
+
 function Install-ToolRelease([string]$Store, $Tool, $Offer, [scriptblock]$BeforeSwitch, [scriptblock]$AfterSwitch, [scriptblock]$Recover, [switch]$SharePython, [switch]$Standalone, [switch]$AnyVersion) {
     # AnyVersion：使用者自己選的版本，可以比目前舊（Hub 的「選版本安裝」）
     $version = ConvertTo-ToolVersion $Offer.version
@@ -485,6 +493,7 @@ function Install-ToolRelease([string]$Store, $Tool, $Offer, [scriptblock]$Before
     [void][IO.Directory]::CreateDirectory($toolStore)
     $lock = [IO.File]::Open((Join-Path $toolStore 'update.lock'), 'OpenOrCreate', 'ReadWrite', 'None')
     $stage = Join-Path $toolStore ('.stage-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+    $keepStage = $false
     try {
         $previous = Read-ActiveToolVersion $toolStore
         if (-not $AnyVersion -and $previous -and (ConvertTo-ToolVersion $previous) -ge $version) { throw '這個工具已更新，請重新檢查版本。' }
@@ -526,13 +535,16 @@ function Install-ToolRelease([string]$Store, $Tool, $Offer, [scriptblock]$Before
         }
 
         $destination = Join-Path $toolStore $Offer.version
+        $stale = Join-Path $stage 'stale'
         $switched = $false
         $moved = $false
+        $replaced = $false
         try {
             & $BeforeSwitch
             # A previous interrupted update may have prepared this version without activating it.
             if ([IO.Directory]::Exists($destination)) {
-                [IO.Directory]::Move($destination, (Join-Path $stage 'stale'))
+                [IO.Directory]::Move($destination, $stale)
+                $replaced = $true
             }
             [IO.Directory]::Move($payload, $destination)
             $moved = $true
@@ -543,17 +555,29 @@ function Install-ToolRelease([string]$Store, $Tool, $Offer, [scriptblock]$Before
             $failure = $_
             if ($switched) { Write-ActiveToolVersion $toolStore $previous $stage }
             if ($moved) {
-                try { [IO.Directory]::Move($destination, (Join-Path $stage 'failed')) } catch { }
+                try { Move-ToolDirectory $destination (Join-Path $stage 'failed') } catch { }
             }
-            try { & $Recover } catch {
-                throw "$($failure.Exception.Message) 舊版已保留，但重新啟動失敗：$($_.Exception.Message)"
+            $lost = ''
+            if ($replaced) {
+                # 這個版本原本就在本機：搬回去才重新啟動。搬不回去時暫存資料夾要留著，裡面是唯一的一份
+                try { Move-ToolDirectory $stale $destination } catch {
+                    $keepStage = $true
+                    $lost = " 原本的 v$($Offer.version) 搬不回去，已保留在 ${stale}：$($_.Exception.Message)"
+                }
             }
+            # 目前版本就是搬不回去的那一份時，沒有可以重新啟動的版本
+            if (-not $lost -or $previous -cne $Offer.version) {
+                try { & $Recover } catch {
+                    throw "$($failure.Exception.Message)$lost 舊版已保留，但重新啟動失敗：$($_.Exception.Message)"
+                }
+            }
+            if ($lost) { throw "$($failure.Exception.Message)$lost" }
             throw $failure
         }
         return [pscustomobject]@{ version = $Offer.version }
     } finally {
         try {
-            if ([IO.Directory]::Exists($stage)) { [IO.Directory]::Delete($stage, $true) }
+            if (-not $keepStage -and [IO.Directory]::Exists($stage)) { [IO.Directory]::Delete($stage, $true) }
         } catch { }
         $lock.Dispose()
     }
