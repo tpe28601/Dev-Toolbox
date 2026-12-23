@@ -1149,7 +1149,7 @@ async function resumeInstall() {
   openInstallProgress(name, job);
   try {
     const result = await followInstall(job);
-    if (job.kind === 'hub') { openUpdatedHub(result); return; }
+    if (job.kind === 'hub') { await openUpdatedHub(result); return; }
     toast('ok', `${name} v${result.version} 已安裝。`);
   } catch (err) {
     toast('danger', `${name} 安裝失敗：${err.message}`, 7000);
@@ -1160,9 +1160,20 @@ async function resumeInstall() {
     await refresh();
   }
 }
-function openUpdatedHub(result) {
+// Hub 更新完：新的 Hub 會接手原本的網址，等它回應再重新載入；等不到就開它目前的網址
+async function openUpdatedHub(result) {
   state.hubClosed = true;
-  location.replace(`${result.url}/?page=settings${inAppWindow ? '&window=app' : ''}`);
+  $('installProgressTitle').textContent = 'Hub';
+  if (!installProgress.open) installProgress.showModal();
+  $('installProgressStatus').textContent = '正在重新開啟 Hub…';
+  let base = result.url;
+  for (let i = 0; i < 40; i++) {
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    try {
+      if ((await apiGet('/api/health')).pid === result.pid) { base = location.origin; break; }
+    } catch (_) { /* 舊的已關閉、新的還沒接手 */ }
+  }
+  location.replace(`${base}/?page=settings${inAppWindow ? '&window=app' : ''}`);
 }
 
 // ---------- 更新說明（GitHub Release 內文；伺服器有一小時快取）----------
@@ -1391,7 +1402,7 @@ async function applyUpdate(tool) {
   try {
     const { result } = await downloadAndInstall(name, { id, version: update.version, restart: isHub || Boolean(running) });
     if (isHub) {
-      openUpdatedHub(result);
+      await openUpdatedHub(result);
       return;
     }
     destroyFrame(id);
@@ -1404,6 +1415,36 @@ async function applyUpdate(tool) {
     await refresh();
     renderAll();
   }
+}
+
+// ---------- 外觀也存一份在 Hub ----------
+// localStorage 跟著網址（含 port）走，Hub 換 port 時會讀不到。畫面先用 localStorage 的值，
+// 開啟時再對一次 Hub 存的，不同就以 Hub 的為準；Hub 還沒存過就把目前的送過去。
+let lookReady = false, lookTimer = 0;
+function currentLook() {
+  const { mode, accent, style } = TbTheme.get();
+  return { theme: mode, accent, style, bg: savedBg(), side: load('hub.side') === 'collapsed' ? 'collapsed' : 'expanded' };
+}
+function saveLook() {
+  if (!lookReady || state.hubClosed) return;
+  clearTimeout(lookTimer);
+  lookTimer = setTimeout(() => {
+    apiPost('/api/settings', { look: currentLook() }).catch(() => { /* 只影響換網址後的記憶 */ });
+  }, 400);
+}
+function syncLook(settings) {
+  const saved = settings && settings.look, now = currentLook();
+  if (saved) {
+    if (saved.bg && saved.bg !== now.bg && BG_NAMES[saved.bg]) save('hub.bg', saved.bg);
+    if (saved.side && saved.side !== now.side) setSideCollapsed(saved.side === 'collapsed');
+    if (saved.theme !== now.theme) TbTheme.set(saved.theme);
+    if (saved.accent !== now.accent) TbTheme.setAccent(saved.accent);
+    if (saved.style !== now.style) TbTheme.setStyle(saved.style);
+    applyHubBg();
+    syncBgControls();
+  }
+  lookReady = true;
+  if (!saved && settings && 'look' in settings) saveLook();
 }
 
 // ---------- 設定：外觀 ----------
@@ -1469,7 +1510,7 @@ function syncThemeControls() {
   renderStatusBar();
 }
 document.querySelectorAll('[data-mode]').forEach((b) => b.addEventListener('click', () => TbTheme.set(b.dataset.mode)));
-document.addEventListener('tb-theme-change', () => { syncThemeControls(); postThemeToFrames(); });
+document.addEventListener('tb-theme-change', () => { syncThemeControls(); postThemeToFrames(); saveLook(); });
 
 // ---------- 側欄深淺色快速切換（light → dark → system 循環） ----------
 const THEME_NEXT = { light: 'dark', dark: 'system', system: 'light' };
@@ -1491,6 +1532,7 @@ function setBg(v) {
   applyHubBg();
   syncBgControls();
   postThemeToFrames();
+  saveLook();
 }
 function syncBgControls() {
   const cur = savedBg();
@@ -2650,6 +2692,7 @@ function setSideCollapsed(collapsed) {
   if (collapsed) document.documentElement.dataset.hubSide = 'collapsed';
   else delete document.documentElement.dataset.hubSide;
   save('hub.side', collapsed ? 'collapsed' : 'expanded');
+  saveLook();
   syncSideToggle();
   requestAnimationFrame(syncNavFade);
 }
@@ -2688,7 +2731,11 @@ new MutationObserver(syncNavFade).observe(els.nav, { childList: true });
   syncThemeControls();
   renderAll();
   if (state.page === 'settings') { showSettingsTab(); loadPython(); }
-  else apiGet('/api/settings').then((s) => { state.settings = s.settings || state.settings; renderNav(); }).catch(() => { /* 用預設值 */ });
+  apiGet('/api/settings').then((s) => {
+    state.settings = s.settings || state.settings;
+    syncLook(s.settings);
+    renderNav();
+  }).catch(() => { /* 用預設值 */ });
   try {
     const h = await apiGet('/api/health');
     state.hub = h;

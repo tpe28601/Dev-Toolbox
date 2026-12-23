@@ -1,6 +1,6 @@
 ﻿# Tool-Install.ps1 — 安裝、更新與切換版本。整段在背景 runspace 執行（Hub-Web.ps1 的 Start-UpdateJob），Hub 照常回應。
 # 只有主迴圈才能碰的狀態（執行中的工具清單、啟動工具）用 Invoke-HubMain 請主迴圈做，做完才往下走。
-# 需要先載入 Tool-Updates.ps1 與 Tool-Library.ps1，並設定 $InstallationRoot、$HubRoot、$ToolUpdateStore、$DataDir、$Link。
+# 需要先載入 Tool-Updates.ps1 與 Tool-Library.ps1，並設定 $InstallationRoot、$HubRoot、$ToolUpdateStore、$DataDir、$HubPort、$Link。
 
 function Invoke-HubMain([string]$Name) {
     # 主迴圈在 Step-UpdateJob 看到 ask 就執行，再把 @{ value; error } 放進 answer
@@ -48,7 +48,7 @@ function Invoke-HubUpdate($Tool, $Offer) {
         $entry = Join-Path $dir 'hub\Hub-Web.ps1'
         $log = Join-Path $DataDir ('jobs\hub-update-' + [guid]::NewGuid().ToString('N'))
         $arguments = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ('"{0}"' -f $entry),
-            '-Force', '-InstallationRoot', ('"{0}"' -f $InstallationRoot), '-DataDir', ('"{0}"' -f $DataDir))
+            '-Force', '-InstallationRoot', ('"{0}"' -f $InstallationRoot), '-DataDir', ('"{0}"' -f $DataDir), '-TakeOverPort', $HubPort)
         $state.process = Start-Process -FilePath 'powershell.exe' -ArgumentList $arguments -WorkingDirectory $dir `
             -WindowStyle Hidden -PassThru -RedirectStandardOutput "$log.out" -RedirectStandardError "$log.err"
         $deadline = (Get-Date).AddSeconds(25)
@@ -68,7 +68,8 @@ function Invoke-HubUpdate($Tool, $Offer) {
     } {
         if ($state.process -and -not $state.process.HasExited) { Stop-Process -Id $state.process.Id -Force }
     }
-    return @{ version = $result.version; url = $state.url }
+    # 新 Hub 會接手原本的 port；接不到時頁面改開 url（它目前的網址）
+    return @{ version = $result.version; url = $state.url; pid = $state.process.Id }
 }
 
 function Install-CatalogTool($Tool, $Offer) {

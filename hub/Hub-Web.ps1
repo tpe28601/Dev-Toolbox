@@ -13,7 +13,8 @@ param(
     [switch]$OpenBrowser,
     [switch]$Force,
     [string]$DataDir,
-    [string]$InstallationRoot
+    [string]$InstallationRoot,
+    [int]$TakeOverPort    # 更新 Hub 時用：先在別的 port 啟動，等舊 Hub 結束後接手它的 port
 )
 $script:PortExplicit = $PSBoundParameters.ContainsKey('Port')
 
@@ -51,6 +52,7 @@ $activeHubDir = Resolve-ToolUpdateDir $ToolUpdateStore 'dev-toolbox' $script:Hub
 if ($activeHubDir -ne $HubRoot) {
     $launch = @{ InstallationRoot = $InstallationRoot; DataDir = $script:DataDir; OpenBrowser = $OpenBrowser; Force = $Force }
     if ($script:PortExplicit) { $launch.Port = $Port }
+    if ($TakeOverPort) { $launch.TakeOverPort = $TakeOverPort }
     & (Join-Path $activeHubDir 'hub\Hub-Web.ps1') @launch
     return
 }
@@ -150,8 +152,20 @@ function Test-VenvUsable([string]$VenvDir) {
 # ---------------- Hub 設定（DataDir\settings.json） ----------------
 $script:SettingsFile = Join-Path $script:DataDir 'settings.json'
 
+# 外觀：瀏覽器的 localStorage 跟著網址（含 port）走，Hub 換 port 時會讀不到，所以這裡也存一份。
+# 只收已知的欄位與簡單的名稱；沒有任何有效欄位時回 $null
+function ConvertTo-HubLook($Value) {
+    $look = [ordered]@{}
+    foreach ($k in 'theme', 'accent', 'style', 'bg', 'side') {
+        $v = $Value.$k
+        if ($v -is [string] -and $v -cmatch '^[a-z]{1,20}$') { $look[$k] = $v }
+    }
+    if ($look.Count) { return [pscustomobject]$look }
+    return $null
+}
+
 function Get-HubSettings {
-    $o = [ordered]@{ pythonPath = ''; keepTools = $false; showKit = $false; appWindow = $true }
+    $o = [ordered]@{ pythonPath = ''; keepTools = $false; showKit = $false; appWindow = $true; look = $null }
     if (Test-Path -LiteralPath $script:SettingsFile) {
         try {
             $j = Read-JsonFile $script:SettingsFile
@@ -159,6 +173,7 @@ function Get-HubSettings {
             if ($j.keepTools -is [bool]) { $o.keepTools = $j.keepTools }
             if ($j.showKit -is [bool]) { $o.showKit = $j.showKit }
             if ($j.appWindow -is [bool]) { $o.appWindow = $j.appWindow }
+            $o.look = ConvertTo-HubLook $j.look
         } catch { }
     }
     return [pscustomobject]$o
@@ -1347,12 +1362,12 @@ function Start-UpdateJob($Tool, $Offer, [string]$Kind, [bool]$Restart) {
     $path = Join-Path ([IO.Path]::GetTempPath()) ('dev-toolbox-dl-' + [guid]::NewGuid().ToString('N') + '.zip')
     $ps = [PowerShell]::Create()
     [void]$ps.AddScript({
-        param($dir, $Link, $InstallationRoot, $HubRoot, $ToolUpdateStore, $DataDir, $tool, $offer, $kind, $restart, $path)
+        param($dir, $Link, $InstallationRoot, $HubRoot, $ToolUpdateStore, $DataDir, $HubPort, $tool, $offer, $kind, $restart, $path)
         $ErrorActionPreference = 'Stop'
         foreach ($f in 'Tool-Updates.ps1', 'Tool-Library.ps1', 'Tool-Install.ps1') { . (Join-Path $dir $f) }
         Invoke-UpdateWork $tool $offer $kind $restart $path
     })
-    foreach ($a in $PSScriptRoot, $link, $InstallationRoot, $HubRoot, $script:ToolUpdateStore, $script:DataDir, $Tool, $Offer, $Kind, $Restart, $path) { [void]$ps.AddArgument($a) }
+    foreach ($a in $PSScriptRoot, $link, $InstallationRoot, $HubRoot, $script:ToolUpdateStore, $script:DataDir, $Port, $Tool, $Offer, $Kind, $Restart, $path) { [void]$ps.AddArgument($a) }
     $script:UpdateJob = @{ Id = [guid]::NewGuid().ToString('N').Substring(0, 12); Tool = $Tool; Kind = $Kind
         Path = $path; PS = $ps; Async = $ps.BeginInvoke(); Link = $link; Start = $null; State = 'running'; Result = $null; Error = ''; EndedAt = $null; Seen = $false }
 }
@@ -1902,6 +1917,11 @@ function Route-Request($req, $ctx) {
                 if ($b.appWindow -isnot [bool]) { throw @{ code = 'BAD_ARGS'; message = 'appWindow 只能是 true 或 false' } }
                 $cur.appWindow = $b.appWindow
             }
+            if ($null -ne $b.look) {
+                $look = ConvertTo-HubLook $b.look
+                if (-not $look) { throw @{ code = 'BAD_ARGS'; message = '外觀設定不正確' } }
+                $cur.look = $look
+            }
             if ($null -ne $b.autoStart) {
                 if ($b.autoStart -isnot [bool]) { throw @{ code = 'BAD_ARGS'; message = 'autoStart 只能是 true 或 false' } }
                 Set-AutoStart $b.autoStart
@@ -1984,6 +2004,44 @@ if (-not $Force) {
     }
 }
 
+# ---------------- 接手舊 Hub 的 port（更新 Hub 時） ----------------
+# 網址不變，瀏覽器記住的外觀、開著的頁面和繼續執行的工具才不會受影響。
+# 舊 Hub 放開 port 之後，把同一個監聽器改到原本的網址；60 秒內接不到就留在目前的 port。
+function Write-HubRunFile {
+    try {
+        [IO.File]::WriteAllText($script:RunFile, (ConvertTo-Json ([ordered]@{ url = "http://127.0.0.1:$Port"; pid = $PID; version = [string]$script:HubManifest.version })), (New-Object Text.UTF8Encoding($false)))
+    } catch { Write-Host "無法寫入 $($script:RunFile)：$($_.Exception.Message)" -ForegroundColor Yellow }
+}
+
+function Step-PortTakeOver {
+    $t = $script:TakeOver
+    if (-not $t -or (Get-Date) -lt $t.Next) { return }
+    if ((Get-Date) -gt $t.Deadline) { $script:TakeOver = $null; return }
+    $t.Next = (Get-Date).AddMilliseconds(200)
+    if (-not (Test-PortFree $t.Port)) { return }
+    $added = @()
+    try {
+        foreach ($name in '127.0.0.1', 'localhost') {
+            $prefix = "http://${name}:$($t.Port)/"
+            $listener.Prefixes.Add($prefix)
+            $added += $prefix
+        }
+    } catch {
+        foreach ($prefix in $added) { try { [void]$listener.Prefixes.Remove($prefix) } catch { } }
+        return   # 舊 Hub 還沒放開，下一輪再試
+    }
+    foreach ($name in '127.0.0.1', 'localhost') { try { [void]$listener.Prefixes.Remove("http://${name}:$Port/") } catch { } }
+    $script:Port = $t.Port
+    $script:TakeOver = $null
+    Write-HubRunFile
+    # 開著的獨立視窗會接著顯示這個 Hub，讓通知區圖示知道不用再開一個
+    $windowFile = Join-Path $script:DataDir 'hub-window.txt'
+    try {
+        if ([IO.File]::ReadAllText($windowFile) -ceq $t.WindowKey) { [IO.File]::WriteAllText($windowFile, "$PID http://127.0.0.1:$($script:Port)") }
+    } catch { }
+    Write-Host "已接手原本的網址：http://127.0.0.1:$($script:Port)" -ForegroundColor Green
+}
+
 # ---------------- 主迴圈 ----------------
 $listener = $null
 $lastErr = $null
@@ -2026,9 +2084,13 @@ foreach ($k in $keptTools) {
 }
 # 給通知區圖示（Hub-Tray.ps1）找到執行中的 Hub；正常關閉時刪除，留著就代表 Hub 是意外結束。
 $script:RunFile = Join-Path $script:DataDir 'hub.json'
-try {
-    [IO.File]::WriteAllText($script:RunFile, (ConvertTo-Json ([ordered]@{ url = "http://127.0.0.1:$Port"; pid = $PID; version = [string]$script:HubManifest.version })), (New-Object Text.UTF8Encoding($false)))
-} catch { Write-Host "無法寫入 $($script:RunFile)：$($_.Exception.Message)" -ForegroundColor Yellow }
+$script:TakeOver = $null
+if ($TakeOverPort -gt 0 -and $TakeOverPort -ne $Port) {
+    $windowKey = ''
+    try { $old = Read-JsonFile $script:RunFile; $windowKey = "$($old.pid) $($old.url)" } catch { }
+    $script:TakeOver = @{ Port = $TakeOverPort; Deadline = (Get-Date).AddSeconds(60); Next = [datetime]::MinValue; WindowKey = $windowKey }
+}
+Write-HubRunFile
 [Console]::Out.WriteLine("READY http://127.0.0.1:$Port")
 [Console]::Out.Flush()
 
@@ -2054,6 +2116,7 @@ try {
         }
         Step-PendingResponses
         Step-UpdateJob
+        Step-PortTakeOver
     }
 } finally {
     Stop-FolderPicker
