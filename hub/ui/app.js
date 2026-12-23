@@ -553,6 +553,29 @@ function renderTool() {
   els.phStart.classList.toggle('is-busy', state.busy[t.id] === 'start');
 }
 
+// ---------- 進行中的工作（/api/tools 每個工具的 jobs；null＝這個工具不會回報） ----------
+function toolJobs(t) { return (t && t.jobs) || []; }
+function jobElapsed(job) {
+  if (!job.startedAt) return '';
+  const min = Math.floor((Date.now() - job.startedAt) / 60000);
+  return min < 1 ? '不到 1 分鐘' : min < 60 ? `已 ${min} 分鐘` : `已 ${Math.floor(min / 60)} 小時 ${min % 60} 分`;
+}
+// 確認視窗用：會回報的工具列出實際的工作，不會回報的只能提醒
+function interruptNote(tools) {
+  const lines = tools.flatMap((t) => toolJobs(t).map((j) => `${t.name}：${j.title}${j.state === 'queued' ? '（排隊中）' : ''}`));
+  const unknown = tools.filter((t) => !t.jobs).map((t) => t.name);
+  return [
+    lines.length ? `正在進行的工作可能會被中斷：\n${lines.join('\n')}` : '',
+    unknown.length ? `${unknown.join('、')} 如果有進行中的工作，會被中斷。` : '',
+    !lines.length && !unknown.length ? '目前沒有進行中的工作。' : '',
+  ].filter(Boolean).join('\n');
+}
+
+function hubRestartNote() {
+  const stops = state.tools.filter((t) => t.running && t.running.managed && !t.running.keep);
+  return stops.length ? `Hub 會重新啟動，並停止 ${stops.map((t) => t.name).join('、')}。\n${interruptNote(stops)}` : 'Hub 會重新啟動。';
+}
+
 // ---------- 總覽（dashboard） ----------
 function fmtUptime(sec) {
   sec = Math.max(0, Math.floor(+sec || 0));
@@ -588,7 +611,8 @@ function renderDash() {
   // 否則 5 秒輪詢會重置過渡動畫，也容易打斷正在懸浮操作按鈕的滑鼠。
   peekUpdates();
   const offers = visibleTools().map((t) => (updateOffer(t) ? t.id + '@' + updateOffer(t).version : '')).join(',');
-  const fp = JSON.stringify([state.tools, state.busy, state.activity, offers]);
+  const elapsed = visibleTools().flatMap((t) => toolJobs(t).map(jobElapsed));
+  const fp = JSON.stringify([state.tools, state.busy, state.activity, offers, elapsed]);
   if (fp === state.dashFp) return;
   state.dashFp = fp;
   renderMetrics();
@@ -618,6 +642,7 @@ function renderDash() {
 
     let stateText = BADGE[s][1];
     if (s === 'busy') stateText = busyLabel(busy);
+    else if (s === 'running' && toolJobs(t).length) stateText = `${toolJobs(t).length} 個工作進行中`;
     card.appendChild(el('div', 'hub-tool-card__state', stateText));
 
     let sub;
@@ -772,8 +797,9 @@ function renderActivity() {
   $('dashActMore').classList.toggle('tb-hidden', !hidden);
   $('dashActMoreText').textContent = `顯示更多（還有 ${hidden} 筆）`;
   $('dashActLess').classList.toggle('tb-hidden', items.length <= ACT_FIRST);
+  renderRunningJobs();
   if (!items.length) {
-    els.dashActs.appendChild(el('li', 'tb-muted tb-small hub-timeline__empty', '目前沒有工作記錄；工具執行過工作後會顯示在這裡。'));
+    if (!els.dashActs.children.length) els.dashActs.appendChild(el('li', 'tb-muted tb-small hub-timeline__empty', '目前沒有工作記錄；工具執行過工作後會顯示在這裡。'));
     return;
   }
   let group = '';
@@ -800,6 +826,28 @@ function renderActivity() {
       li.addEventListener('click', () => select(a.tool));
       li.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') select(a.tool); });
     }
+    els.dashActs.appendChild(li);
+  }
+}
+
+// 時間軸最上面：進行中的工作
+function renderRunningJobs() {
+  const rows = visibleTools().flatMap((t) => toolJobs(t).map((job) => ({ t, job })));
+  if (!rows.length) return;
+  els.dashActs.appendChild(el('li', 'tb-timeline__group', '進行中'));
+  for (const { t, job } of rows) {
+    const li = el('li', 'tb-timeline__item tb-timeline__item--accent hub-tl');
+    const time = job.startedAt ? new Date(job.startedAt).toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit', hour12: false }) : '';
+    const body = el('div', 'hub-tl__body');
+    const title = el('div', 'tb-timeline__title', job.title);
+    title.appendChild(el('span', 'tb-badge tb-badge--accent hub-tl__badge', job.state === 'queued' ? '排隊中' : job.percent >= 0 ? `${job.percent}%` : '進行中'));
+    body.append(title, el('div', 'tb-timeline__sub', [t.name, job.detail, jobElapsed(job)].filter(Boolean).join(' · ')));
+    li.append(el('span', 'tb-timeline__time', time), el('span', 'tb-timeline__dot'), body);
+    li.tabIndex = 0;
+    li.setAttribute('role', 'link');
+    li.title = `開啟 ${t.name}`;
+    li.addEventListener('click', () => select(t.id));
+    li.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') select(t.id); });
     els.dashActs.appendChild(li);
   }
 }
@@ -895,10 +943,11 @@ function showOffline(on) {
 async function refresh() {
   if (state.hubClosed || $('libraryDialog').open) return;
   try {
-    const data = await apiGet('/api/tools');
+    const data = await apiGet('/api/tools?page=1');
     if (state.hubClosed || $('libraryDialog').open) return;
     state.tools = data.tools || [];
     state.loaded = true;
+    if (data.focus && toolById(data.focus)) select(data.focus);   // 點了通知
     if (!state.selected || !toolById(state.selected)) {
       state.selected = visibleTools().find((t) => !t.url)?.id || null;
       if (state.page === 'tool') setUrl();
@@ -944,9 +993,9 @@ async function shutdownHub() {
   try { status = await apiGet('/api/tools'); } catch { /* 查不到就用一般的說明 */ }
   const own = ((status && status.tools) || state.tools).filter((t) => t.running && t.running.managed);
   const stays = own.filter((t) => t.running.keep).map((t) => t.name);
-  const stops = own.filter((t) => !t.running.keep).map((t) => t.name);
+  const stops = own.filter((t) => !t.running.keep);
   const details = ['確定要關閉 Dev-Toolbox Hub？',
-    stops.length ? `會一起停止：${stops.join('、')}。進行中的工作會被中斷。` : '',
+    stops.length ? `會一起停止：${stops.map((t) => t.name).join('、')}。\n${interruptNote(stops)}` : '',
     stays.length ? `會繼續執行：${stays.join('、')}。` : ''].filter(Boolean).join('\n\n');
   const ok = await confirmDialog('關閉 HUB', details, { label: '關閉 HUB', tone: 'warn' });
   if (!ok) return;
@@ -995,8 +1044,8 @@ async function stopTool(id) {
   const t = toolById(id) || {};
   const external = t.running && !t.running.managed;
   const ok = await confirmDialog(external ? '停止外部啟動的工具' : '停止工具', external
-    ? `「${t.name}」是外部啟動的工具（不是由 Hub 開的）。Hub 會先請它自己關閉；沒有回應時，確認在聽 port ${t.running.port} 的行程確實是這個工具，才結束它的行程（pid ${t.running.pid}）。進行中的工作會被中斷。`
-    : `確定要停止「${t.name}」？進行中的工作會被中斷。`, { label: '停止', tone: 'warn' });
+    ? `「${t.name}」是外部啟動的工具（不是由 Hub 開的）。Hub 會先請它自己關閉；沒有回應時，確認在聽 port ${t.running.port} 的行程確實是這個工具，才結束它的行程（pid ${t.running.pid}）。\n\n${interruptNote([t])}`
+    : `確定要停止「${t.name}」？\n\n${interruptNote([t])}`, { label: '停止', tone: 'warn' });
   if (!ok) return;
   state.busy[id] = 'stop';
   renderAll();
@@ -1285,7 +1334,7 @@ async function pickVersion(tool, r) {
   const details = [
     tool.version ? `${name} v${tool.version} → v${offer.version}` : `${name} v${offer.version}`,
     offer.stored ? '本機已有這一版，不用下載。' : packageDetails(offer),
-    running ? '工具會重新啟動，進行中的工作會被中斷。' : '',
+    running ? `工具會重新啟動。${interruptNote([live])}` : '',
     older ? '工具的資料和設定不會跟著退回；新版改過格式的資料，舊版可能讀不到。' : '',
     offer.hold ? '會停在這一版，不再提醒更新。' : '',
   ].filter(Boolean).join('\n\n');
@@ -1396,8 +1445,8 @@ async function applyUpdate(tool) {
   const details = [
     `${name} v${version} → v${update.version}`,
     packageDetails(update),
-    isHub ? `Hub 會重新啟動${state.settings?.keepTools ? '' : '，由 Hub 啟動的工具也會停止'}。`
-      : running ? '工具會重新啟動，進行中的工作會被中斷。' : '',
+    isHub ? hubRestartNote()
+      : running ? `工具會重新啟動。${interruptNote([tool])}` : '',
   ].filter(Boolean).join('\n\n');
   if (!await confirmDialog('下載並安裝更新', details, { label: '下載並安裝', icon: 'download', notes: update.notes,
     link: update.page ? { url: update.page } : null })) return;
@@ -1712,6 +1761,7 @@ async function loadPython() {
     renderShowKit();
     renderAppWindow();
     renderAutoStart();
+    renderNotify();
     els.pyPath.value = state.settings.pythonPath || '';
     setPyMode(state.settings.pythonPath ? 'manual' : 'auto');
     els.pySaved.textContent = state.settings.pythonPath ? '目前：使用指定路徑' : '目前：自動偵測';
@@ -1789,6 +1839,28 @@ $('autoStart').addEventListener('change', async (ev) => {
     toast('danger', `儲存失敗：${err.message}`, 7000);
   } finally {
     renderAutoStart();
+    renderNotify();
+  }
+});
+
+// ---------- 進階：工作完成或失敗時通知（由通知區圖示顯示） ----------
+function renderNotify() {
+  const supported = hasFeature('notify');
+  $('notify').checked = supported && state.settings?.notify !== false;
+  $('notify').disabled = !supported;
+  $('notify').title = supported ? '' : RESTART_MSG;
+}
+
+$('notify').addEventListener('change', async (ev) => {
+  const on = ev.target.checked;
+  ev.target.disabled = true;
+  try {
+    state.settings = (await apiPost('/api/settings', { notify: on })).settings;
+    toast('ok', on ? '工作完成或失敗時會通知' : '已關閉工作通知');
+  } catch (err) {
+    toast('danger', `儲存失敗：${err.message}`, 7000);
+  } finally {
+    renderNotify();
   }
 });
 
@@ -2286,6 +2358,7 @@ function syncHubFeatures(h) {
   renderShowKit();
   renderAppWindow();
   renderAutoStart();
+  renderNotify();
 }
 
 async function installTool(t) {

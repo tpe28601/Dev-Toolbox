@@ -19,10 +19,11 @@ if (-not $DataDir) {
 $script:RunFile = Join-Path $DataDir 'hub.json'
 $script:WindowFile = Join-Path $DataDir 'hub-window.txt'   # 已經為哪一個 Hub 行程開過獨立視窗
 $script:JobsDir = Join-Path $DataDir 'jobs'
+$script:EventsFile = Join-Path $DataDir 'hub-events.json'   # 要顯示的通知
 [void][IO.Directory]::CreateDirectory($script:JobsDir)
 
 # ---------------- 和 Hub 溝通 ----------------
-function Invoke-HubApi([string]$Url, [string]$Path, [string]$Method = 'GET') {
+function Invoke-HubApi([string]$Url, [string]$Path, [string]$Method = 'GET', $Body = @{}) {
     # 失敗回 $null，不擲例外
     try {
         $req = [Net.HttpWebRequest]::Create("$Url$Path")
@@ -30,9 +31,9 @@ function Invoke-HubApi([string]$Url, [string]$Path, [string]$Method = 'GET') {
         if ($Method -eq 'POST') {
             $req.ContentType = 'application/json'
             $req.Headers.Add('X-Toolbox-Request', '1')
-            $body = [Text.Encoding]::UTF8.GetBytes('{}')
-            $req.ContentLength = $body.Length
-            $s = $req.GetRequestStream(); $s.Write($body, 0, $body.Length); $s.Close()
+            $bytes = [Text.Encoding]::UTF8.GetBytes((ConvertTo-Json $Body -Compress))
+            $req.ContentLength = $bytes.Length
+            $s = $req.GetRequestStream(); $s.Write($bytes, 0, $bytes.Length); $s.Close()
         }
         $resp = $req.GetResponse()
         try { return ((New-Object IO.StreamReader($resp.GetResponseStream(), [Text.Encoding]::UTF8)).ReadToEnd() | ConvertFrom-Json) }
@@ -106,16 +107,19 @@ function New-HubIcon {
     return [Drawing.Icon]::FromHandle($bmp.GetHicon())
 }
 
-function Open-Hub {
+function Open-Hub([string]$ToolId) {
     $h = Get-HubState
     if ($h.State -eq 'Running') {
         # 這個 Hub 的視窗還開著就帶到前面，不再多開一個。記在檔案裡，再執行一次 Open-Web.bat 時也知道
         $opened = ''
         try { $opened = [IO.File]::ReadAllText($script:WindowFile) } catch { }
-        if ($opened -ceq $h.Key -and (Show-HubWindow)) { return }
+        if ($opened -ceq $h.Key -and (Show-HubWindow)) {
+            if ($ToolId) { [void](Invoke-HubApi $h.Url '/api/focus' 'POST' @{ tool = $ToolId }) }
+            return
+        }
         try { [IO.File]::WriteAllText($script:WindowFile, $h.Key) } catch { }
         $s = Invoke-HubApi $h.Url '/api/settings'
-        Open-HubWindow $h.Url ([bool](-not $s -or $s.settings.appWindow))
+        Open-HubWindow $h.Url ([bool](-not $s -or $s.settings.appWindow)) $ToolId
     } elseif ($script:Phase -eq 'Crashed') { Restart-Hub }
 }
 
@@ -131,11 +135,13 @@ function Close-Hub {
     if ($h.State -ne 'Running') { if ($script:Phase -eq 'Crashed') { Exit-Tray 0 }; return }
     $r = Invoke-HubApi $h.Url '/api/tools'
     $own = @($r.tools | Where-Object { $_.running -and $_.running.managed })
+    $jobs = @(foreach ($t in @($r.tools)) { foreach ($j in @($t.jobs)) { if ($j) { "$($t.name)：$($j.title)" } } })
     $stops = @($own | Where-Object { -not $_.running.keep } | ForEach-Object { $_.name })
     $stays = @($own | Where-Object { $_.running.keep } | ForEach-Object { $_.name })
-    if ($stops.Count -or -not $r) {
+    if ($stops.Count -or $jobs.Count -or -not $r) {
         $text = '確定要關閉 Dev-Toolbox Hub？'
         if ($stops.Count) { $text += "`n`n會一起停止：$($stops -join '、')。進行中的工作會被中斷。" }
+        if ($jobs.Count) { $text += "`n`n現在正在進行：`n$($jobs -join "`n")" }
         if ($stays.Count) { $text += "`n`n會繼續執行：$($stays -join '、')。" }
         if ((Show-Message $text 'OKCancel' 'Warning') -ne 'OK') { return }
     }
@@ -179,6 +185,35 @@ function Exit-Tray([int]$Code) {
     [Windows.Forms.Application]::ExitThread()
 }
 
+# ---------------- 通知（Hub 寫在 hub-events.json） ----------------
+function Read-HubEvents {
+    # 檔案沒變就不重讀
+    try {
+        $stamp = [IO.File]::GetLastWriteTimeUtc($script:EventsFile).Ticks
+        if ($stamp -eq $script:EventStamp) { return }
+        $items = @(([IO.File]::ReadAllText($script:EventsFile) | ConvertFrom-Json).items)
+        $script:EventStamp = $stamp
+        $items
+    } catch { }   # 還沒有檔案，或正在寫入：下次再看
+}
+
+function Step-HubEvents {
+    $fresh = @(Read-HubEvents | Where-Object { $_ -and [long]$_.seq -gt $script:EventSeq })
+    if (-not $fresh.Count) { return }
+    $script:EventSeq = [long]$fresh[-1].seq
+    $e = $fresh[-1]
+    $title = [string]$e.title; $text = [string]$e.text
+    if ($fresh.Count -gt 1) {
+        $title = "$($fresh.Count) 則通知"
+        $text = ($fresh | ForEach-Object { "$($_.title)　$(([string]$_.text -split "`n")[0])" }) -join "`n"
+    }
+    if ($text.Length -gt 250) { $text = $text.Substring(0, 249) + '…' }   # 通知最多 255 字
+    if (-not $text) { $text = ' ' }
+    $script:BalloonTool = [string]$e.tool
+    $icon = if (@($fresh | Where-Object { $_.status -ne 'ok' }).Count) { 'Warning' } else { 'Info' }
+    $script:Tray.ShowBalloonTip(10000, $title, $text, $icon)
+}
+
 function Step-Tray {
     $h = Get-HubState
     if ($script:Phase -eq 'Starting') {
@@ -215,8 +250,10 @@ function Step-Tray {
         Exit-Tray 0
         return
     }
+    if ($h.State -eq 'Running') { Step-HubEvents }
     if ($h.State -eq 'Crashed') {
         Set-Phase 'Crashed'
+        $script:BalloonTool = ''
         $script:Tray.ShowBalloonTip(10000, 'Hub 意外結束', '點這裡重新啟動。從 Hub 啟動的工具可能也已停止。', 'Error')
     }
 }
@@ -238,6 +275,9 @@ $script:ExitCode = 0
 $script:EverRan = $false
 $script:ClosedHere = $false
 $script:CloseAskedAt = $null
+$script:BalloonTool = ''
+$script:EventStamp = 0L
+$script:EventSeq = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()   # 圖示出現之前的通知不補
 $script:OpenWhenReady = -not $NoWindow
 $script:Tray = New-Object Windows.Forms.NotifyIcon
 try {
@@ -255,7 +295,7 @@ try {
     $script:Tray.Icon = New-HubIcon
     $script:Tray.ContextMenuStrip = $menu
     $script:Tray.add_DoubleClick({ Open-Hub })
-    $script:Tray.add_BalloonTipClicked({ Restart-Hub })
+    $script:Tray.add_BalloonTipClicked({ if ($script:Phase -eq 'Crashed') { Restart-Hub } else { Open-Hub $script:BalloonTool } })
     $script:Timer = New-Object Windows.Forms.Timer -Property @{ Interval = 500 }
     $script:Timer.add_Tick({ Step-Tray })
 

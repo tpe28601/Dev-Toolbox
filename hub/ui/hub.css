@@ -658,4 +658,4 @@ button.hub-act-tool { cursor: pointer; }
 }
 
 /* 連不上 Hub 的提示（每一頁上方） */
-.hub-offline { flex: none; margin: var(--tb-space-3) var(--tb-space-3) 0; }
+.hub-offline { flex: none; margin: var(--tb-space-1) var(--tb-space-1) var(--tb-space-2); }

@@ -51,13 +51,14 @@ function Close-HubWindow([switch]$All) {
     }
 }
 
-function Open-HubWindow([string]$Url, [bool]$AppWindow) {
+function Open-HubWindow([string]$Url, [bool]$AppWindow, [string]$ToolId) {
+    $query = if ($ToolId) { "tool=$ToolId" } else { '' }
     if ($AppWindow) {
         # window=app 讓網頁知道自己在獨立視窗裡
         $edge = Find-EdgeExe
         if ($edge) {
-            try { Start-Process -FilePath $edge -ArgumentList "--app=$Url/?window=app" -ErrorAction Stop; return } catch { }
+            try { Start-Process -FilePath $edge -ArgumentList "--app=$Url/?window=app$(if ($query) { "&$query" })" -ErrorAction Stop; return } catch { }
         }
     }
-    Start-Process $Url
+    Start-Process $(if ($query) { "$Url/?$query" } else { $Url })
 }

@@ -32,6 +32,7 @@ $script:HubManifest = Read-JsonFile (Join-Path $HubRoot 'tool.json')
 . (Join-Path $PSScriptRoot 'Tool-Updates.ps1')
 . (Join-Path $PSScriptRoot 'Hub-Installation.ps1')
 . (Join-Path $PSScriptRoot 'Hub-Window.ps1')
+. (Join-Path $PSScriptRoot 'Tool-Jobs.ps1')
 
 # ---------------- 資料夾（TOOL-SPEC 第 6 節：--data-dir > DEVTOOLBOX_DATA > LOCALAPPDATA） ----------------
 function Resolve-HubDataDir([string]$Override) {
@@ -165,7 +166,7 @@ function ConvertTo-HubLook($Value) {
 }
 
 function Get-HubSettings {
-    $o = [ordered]@{ pythonPath = ''; keepTools = $false; showKit = $false; appWindow = $true; look = $null }
+    $o = [ordered]@{ pythonPath = ''; keepTools = $false; showKit = $false; appWindow = $true; notify = $true; look = $null }
     if (Test-Path -LiteralPath $script:SettingsFile) {
         try {
             $j = Read-JsonFile $script:SettingsFile
@@ -173,6 +174,7 @@ function Get-HubSettings {
             if ($j.keepTools -is [bool]) { $o.keepTools = $j.keepTools }
             if ($j.showKit -is [bool]) { $o.showKit = $j.showKit }
             if ($j.appWindow -is [bool]) { $o.appWindow = $j.appWindow }
+            if ($j.notify -is [bool]) { $o.notify = $j.notify }
             $o.look = ConvertTo-HubLook $j.look
         } catch { }
     }
@@ -566,6 +568,76 @@ function Step-ToolStop($St) {
     return [pscustomobject]@{ stopped = $true; clean = $gone }
 }
 
+# ---------------- 進行中的工作與通知 ----------------
+# 查詢在背景（Tool-Jobs.ps1），主迴圈只更新要查的工具、收下結果。
+# 要通知的事寫進 DataDir\hub-events.json，由通知區圖示（Hub-Tray.ps1）顯示；頁面關著或在背景時也收得到。
+$script:JobWatch = $null
+$script:ExternalToolUrls = @{}     # 在 Hub 外啟動的工具，由 Get-ToolsView 更新
+$script:EventsFile = Join-Path $script:DataDir 'hub-events.json'
+$script:EventItems = @()
+$script:NextWatchStep = [datetime]::MinValue
+$script:FocusTool = $null
+$script:NotifyMinSeconds = 10      # 成功的工作至少跑這麼久才通知，很快做完的不打擾
+
+function Start-JobWatch {
+    $watch = [hashtable]::Synchronized(@{ targets = @{}; jobs = [hashtable]::Synchronized(@{}); ended = [Collections.ArrayList]::Synchronized((New-Object Collections.ArrayList)); stop = $false })
+    $ps = [PowerShell]::Create()
+    [void]$ps.AddScript({ param($dir, $w) . (Join-Path $dir 'Tool-Jobs.ps1'); Invoke-JobWatch $w }).AddArgument($PSScriptRoot).AddArgument($watch)
+    $script:JobWatch = @{ PS = $ps; Data = $watch; Async = $ps.BeginInvoke() }
+}
+
+function Get-ActiveJobs([string]$Id) {
+    if (-not $script:JobWatch) { return }
+    foreach ($j in @($script:JobWatch.Data.jobs[$Id])) { if ($j) { $j } }
+}
+
+function Add-HubEvent([string]$Kind, [string]$Status, [string]$ToolId, [string]$Title, [string]$Text) {
+    $last = if ($script:EventItems.Count) { [long]$script:EventItems[-1].seq } else { 0L }
+    $seq = [Math]::Max([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds(), $last + 1)   # 用時間當序號，Hub 重開後仍會遞增
+    $script:EventItems = @(@($script:EventItems) + [pscustomobject]@{ seq = $seq; kind = $Kind; status = $Status; tool = $ToolId; title = $Title; text = $Text } | Select-Object -Last 20)
+    try {
+        $tmp = "$($script:EventsFile).tmp"
+        [IO.File]::WriteAllText($tmp, (ConvertTo-Json @{ items = $script:EventItems } -Depth 4), (New-Object Text.UTF8Encoding($false)))
+        Move-Item -LiteralPath $tmp -Destination $script:EventsFile -Force
+    } catch { }
+}
+
+function Get-ToolName([string]$Id) {
+    $t = @(Get-Tools | Where-Object Id -CEQ $Id) | Select-Object -First 1
+    if ($t) { return [string]$t.Name }
+    return $Id
+}
+
+function Format-Elapsed([long]$StartedAt) {
+    if ($StartedAt -le 0) { return '' }
+    $sec = [int](([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() - $StartedAt) / 1000)
+    if ($sec -ge 3600) { return "耗時 $([Math]::Floor($sec / 3600)) 小時 $([Math]::Floor(($sec % 3600) / 60)) 分" }
+    if ($sec -ge 60) { return "耗時 $([Math]::Floor($sec / 60)) 分 $($sec % 60) 秒" }
+    return "耗時 $sec 秒"
+}
+
+# 主迴圈每秒做一次
+function Step-ToolWatch {
+    if ((Get-Date) -lt $script:NextWatchStep) { return }
+    $script:NextWatchStep = (Get-Date).AddSeconds(1)
+    $w = $script:JobWatch.Data
+    $targets = @{}
+    foreach ($id in $script:JobToolIds) {
+        if ($script:ToolProcs.ContainsKey($id)) { $targets[$id] = [string]$script:ToolProcs[$id].Url }
+        elseif ($script:ExternalToolUrls.ContainsKey($id)) { $targets[$id] = [string]$script:ExternalToolUrls[$id] }
+    }
+    $w.targets = $targets
+    while ($w.ended.Count) {
+        $e = $w.ended[0]; $w.ended.RemoveAt(0)
+        $job = $e.job
+        if ($job.status -eq 'stopped' -or -not (Get-HubSettings).notify) { continue }   # 使用者自己停的不用通知
+        $seconds = if ($job.startedAt) { ([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() - $job.startedAt) / 1000 } else { 0 }
+        if ($job.status -eq 'ok' -and $seconds -lt $script:NotifyMinSeconds) { continue }
+        $title = "$(Get-ToolName $e.tool)：$(if ($job.status -eq 'ok') { '完成' } else { '失敗' })"
+        Add-HubEvent 'job' $job.status $e.tool $title ((@($job.title, (Cut-Text $job.detail 120), (Format-Elapsed $job.startedAt)) | Where-Object { $_ }) -join "`n")
+    }
+}
+
 # ---------------- 卡片副標與工作歷史（總覽頁用） ----------------
 $script:RuntimeDetailCache = @{}
 
@@ -762,10 +834,12 @@ function Get-ToolUiKitVersion($t) {
 
 function Get-ToolsView {
     $out = @()
+    $external = @{}
     foreach ($t in @(Get-Tools)) {
         $running = $null
         $local = $t.Installed -and $t.Source -ne 'link'
         if ($local) { $running = Get-ToolStatus $t }
+        if ($running -and -not $running.managed) { $external[$t.Id] = $running.url }
         $dataPath = $null
         if ($t.Source -in 'catalog','managed','bundled') { $dataPath = Get-OfficialToolDataPath $t.Id }
         # 「清除資料」只在資料夾真的存在時提供
@@ -795,9 +869,11 @@ function Get-ToolsView {
             desc      = if ($t.Installed) { [string]$t.Manifest.description } else { '' }
             port      = if ($t.Installed -and $t.Manifest.web) { [int]$t.Manifest.web.defaultPort } else { 0 }
             running   = $running
+            jobs      = $(if ($running -and $script:JobToolIds -contains $t.Id) { , @(Get-ActiveJobs $t.Id) } else { $null })   # $null＝這個工具不會回報
             uiKit     = $(if ($local) { Get-ToolUiKitVersion $t } else { '' })
         }
     }
+    $script:ExternalToolUrls = $external
     return , $out
 }
 
@@ -1501,7 +1577,7 @@ function Route-Request($req, $ctx) {
                     ok = $true; id = [string]$script:HubManifest.id; version = [string]$script:HubManifest.version
                     pid = $PID; port = $Port; uptimeSec = [int]((Get-Date) - $script:StartedAt).TotalSeconds
                     # 介面用來判斷伺服器是不是新程式（介面檔更新後、伺服器沒重開時提示）
-                    features = @('cleanup', 'hub-update-status', 'update-progress', 'kit-demo', 'keep-tools', 'show-kit', 'app-window', 'auto-start', 'release-notes', 'tool-versions')
+                    features = @('cleanup', 'hub-update-status', 'update-progress', 'kit-demo', 'keep-tools', 'show-kit', 'app-window', 'auto-start', 'release-notes', 'tool-versions', 'notify')
                     uiKit = Get-UiKitVersion (Join-Path $script:KitDir 'ui-kit.css')
                     runFrom = $script:HubRunFrom
                     updateStorage = if ($script:ToolUpdateStore -eq $script:HubLibraryStore) { 'local' } else { 'portable' }
@@ -1513,7 +1589,13 @@ function Route-Request($req, $ctx) {
                 return
             }
             '/api/tools' {
-                Send-JsonRaw $ctx ([pscustomobject]@{ ok = $true; tools = (Get-ToolsView) })
+                # 通知區圖示也會讀這個端點，加 ?page=1 的才是頁面，focus 只給頁面一次
+                $focus = ''
+                if ($script:FocusTool -and $req.RawUrl -match '[?&]page=1(&|$)') {
+                    if (((Get-Date) - $script:FocusTool.At).TotalSeconds -lt 15) { $focus = $script:FocusTool.Id }
+                    $script:FocusTool = $null
+                }
+                Send-JsonRaw $ctx ([pscustomobject]@{ ok = $true; tools = (Get-ToolsView); focus = $focus })
                 return
             }
             '/api/settings' {
@@ -1917,6 +1999,10 @@ function Route-Request($req, $ctx) {
                 if ($b.appWindow -isnot [bool]) { throw @{ code = 'BAD_ARGS'; message = 'appWindow 只能是 true 或 false' } }
                 $cur.appWindow = $b.appWindow
             }
+            if ($null -ne $b.notify) {
+                if ($b.notify -isnot [bool]) { throw @{ code = 'BAD_ARGS'; message = 'notify 只能是 true 或 false' } }
+                $cur.notify = $b.notify
+            }
             if ($null -ne $b.look) {
                 $look = ConvertTo-HubLook $b.look
                 if (-not $look) { throw @{ code = 'BAD_ARGS'; message = '外觀設定不正確' } }
@@ -1936,6 +2022,14 @@ function Route-Request($req, $ctx) {
             if (-not $pp) { throw @{ code = 'BAD_ARGS'; message = '缺少 path' } }
             $v = Get-PythonVersion $pp -Fresh
             Send-JsonRaw $ctx ([pscustomobject]@{ ok = $true; result = [pscustomobject]@{ path = $pp; usable = [bool]$v.ok; version = $v.version; message = $v.message } })
+            return
+        }
+        '/api/focus' {
+            # 通知區圖示：點了某個工具的通知，請開著的頁面切到它（頁面下次輪詢時讀到）
+            $id = [string](Read-JsonBody $req).tool
+            if ($id -cnotmatch '^[a-z0-9]+(-[a-z0-9]+)*$') { throw @{ code = 'BAD_ARGS'; message = '工具 ID 不正確' } }
+            $script:FocusTool = @{ Id = $id; At = Get-Date }
+            Send-JsonRaw $ctx @{ ok = $true }
             return
         }
         '/api/shutdown' {
@@ -2104,6 +2198,7 @@ if ($OpenBrowser) { Open-HubWindow $url ((Get-HubSettings).appWindow) }
 # 離開前收掉 Hub spawn 的工具服務（工具另有 -ParentPid 自主退出，這裡雙保險）；
 # 設定「關閉 Hub 後工具繼續執行」時留著不動
 $pendingCtx = $null
+Start-JobWatch
 try {
     while (-not $script:Shutdown) {
         if (-not $pendingCtx) { $pendingCtx = $listener.BeginGetContext($null, $null) }
@@ -2117,8 +2212,10 @@ try {
         Step-PendingResponses
         Step-UpdateJob
         Step-PortTakeOver
+        Step-ToolWatch
     }
 } finally {
+    $script:JobWatch.Data.stop = $true
     Stop-FolderPicker
     if (Test-UpdateRunning) {
         try { $script:UpdateJob.PS.Stop() } catch { }
