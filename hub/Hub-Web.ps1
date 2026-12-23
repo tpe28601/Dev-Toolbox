@@ -917,114 +917,13 @@ function Test-RequestAllowed($req) {
 # ---------------- API 路由 ----------------
 function Get-UpdatableTool([string]$Id) {
     if ($Id -ceq 'dev-toolbox') {
-        return [pscustomobject]@{ Id = $Id; Version = [string]$script:HubManifest.version; Dir = $HubRoot }
+        return [pscustomobject]@{ Id = $Id; Version = [string]$script:HubManifest.version; Dir = $HubRoot; Name = 'Hub' }
     }
     $tool = @(Get-Tools | Where-Object { $_.Id -ceq $Id -and $_.Source -in 'bundled','managed','catalog','import' })
     if ($tool.Count -ne 1 -or (-not $tool[0].Installed -and $tool[0].Source -ne 'catalog') -or -not $script:OfficialToolNames.Contains($Id)) {
         throw @{ code = 'NO_UPDATE_SOURCE'; message = '找不到可更新的工具。' }
     }
     return $tool[0]
-}
-
-function Invoke-HubUpdate($Tool, $Offer) {
-    $state = @{ process = $null; url = $null }
-    $result = Install-ToolRelease $ToolUpdateStore $Tool $Offer {} {
-        $dir = Resolve-ToolUpdateDir $ToolUpdateStore $Tool.Id $Tool.Version $Tool.Dir
-        $entry = Join-Path $dir 'hub\Hub-Web.ps1'
-        $log = Join-Path $script:DataDir ('jobs\hub-update-' + [guid]::NewGuid().ToString('N'))
-        $arguments = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ('"{0}"' -f $entry),
-            '-Force', '-InstallationRoot', ('"{0}"' -f $InstallationRoot), '-DataDir', ('"{0}"' -f $script:DataDir))
-        $state.process = Start-Process -FilePath 'powershell.exe' -ArgumentList $arguments -WorkingDirectory $dir `
-            -WindowStyle Hidden -PassThru -RedirectStandardOutput "$log.out" -RedirectStandardError "$log.err"
-        $deadline = (Get-Date).AddSeconds(25)
-        while ((Get-Date) -lt $deadline -and -not $state.process.HasExited) {
-            $line = Get-Content -LiteralPath "$log.out" -TotalCount 1 -ErrorAction SilentlyContinue
-            if ($line -match '^READY (http://127\.0\.0\.1:\d+)$') {
-                $url = $Matches[1]
-                $health = Invoke-ToolHttp "$url/api/health" 'GET' 1000
-                if ($health.ok -and $health.id -ceq $Tool.Id -and $health.version -ceq $Offer.version -and $health.pid -eq $state.process.Id) {
-                    $state.url = $url
-                    return
-                }
-            }
-            Start-Sleep -Milliseconds 250
-        }
-        throw "新版 Hub 啟動失敗，請查看 $log.err"
-    } {
-        if ($state.process -and -not $state.process.HasExited) { Stop-Process -Id $state.process.Id -Force }
-    }
-    $script:Shutdown = $true
-    return @{ version = $result.version; url = $state.url }
-}
-
-function Invoke-ToolUpdate($Tool, $Offer, [bool]$RestartConfirmed) {
-    $id = $Tool.Id
-    $running = Get-ToolStatus $Tool
-    if ($running -and -not $running.managed) { throw '請先關閉在 Hub 外啟動的工具，再重新更新。' }
-    if ($running -and -not $RestartConfirmed) { throw '工具已開始執行，請重新檢查更新並確認重新啟動。' }
-    $state = @{ stopped = $false }
-    $store = if ($Tool.Source -eq 'import') { Get-ImportedToolStore $Tool.ImportPath $id } else { $ToolUpdateStore }
-    $holdStore = Join-Path $store $id
-    $holdBefore = Read-HeldToolVersion $holdStore
-    $before = {
-        if ($running) {
-            $proc = $script:ToolProcs[$id].Proc
-            # Let update fail if the tool refuses to stop, without force-killing active work.
-            [void](Invoke-ToolHttp "$($running.url)/api/shutdown" 'POST' 1500)
-            if (-not $proc.WaitForExit(5000)) { throw '這個工具沒有自己關閉，版本沒有變。請先按「停止」，再試一次。' }
-            $script:ToolProcs.Remove($id)
-            $state.stopped = $true
-        }
-        Set-HeldToolVersion $holdStore $(if ($Offer.hold) { $Offer.version } else { '' })
-    }
-    $after = {
-        if ($Offer.pick -and [string](Get-Tools | Where-Object Id -CEQ $id).Version -cne $Offer.version) { throw '切換後讀到的版本不符。' }
-        if ($state.stopped) {
-            $started = Start-ToolService $id
-            $health = Invoke-ToolHttp "$($started.url)/api/health" 'GET' 2000
-            if (-not $health.ok -or $health.id -cne $id) {
-                $proc = $script:ToolProcs[$id].Proc
-                Stop-ToolService $id | Out-Null
-                if (-not $proc.WaitForExit(2000)) {
-                    & taskkill.exe /T /F /PID $proc.Id 2>&1 | Out-Null
-                }
-                throw $(if ($Offer.pick) { '選定的版本未通過健康檢查。' } else { '新版未通過健康檢查。' })
-            }
-        }
-    }
-    $recover = {
-        Set-HeldToolVersion $holdStore $holdBefore
-        if ($state.stopped) { Start-ToolService $id | Out-Null }
-    }
-    if ($Offer.stored) { return (Switch-StoredTool $store $Tool $Offer $before $after $recover) }
-    return (Install-ToolRelease $store $Tool $Offer $before $after $recover -SharePython:($Tool.Source -eq 'managed') -AnyVersion:([bool]$Offer.pick))
-}
-
-# 切換到本機已有的版本（不下載）。bundled：改回工具資料夾內附的版本，只要拿掉版本指標。
-function Switch-StoredTool([string]$Store, $Tool, $Offer, [scriptblock]$BeforeSwitch, [scriptblock]$AfterSwitch, [scriptblock]$Recover) {
-    $toolStore = Join-Path $Store $Tool.Id
-    [void][IO.Directory]::CreateDirectory($toolStore)
-    $lock = [IO.File]::Open((Join-Path $toolStore 'update.lock'), 'OpenOrCreate', 'ReadWrite', 'None')
-    $stage = Join-Path $toolStore ('.stage-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
-    try {
-        if (-not $Offer.bundled -and -not (Test-StoredToolVersion $toolStore $Tool.Id $Offer.version)) { throw '本機的這個版本已經不在或不完整，請重新選擇。' }
-        $previous = Read-ActiveToolVersion $toolStore
-        [void][IO.Directory]::CreateDirectory($stage)
-        try {
-            & $BeforeSwitch
-            Write-ActiveToolVersion $toolStore $(if ($Offer.bundled) { '' } else { $Offer.version }) $stage
-            & $AfterSwitch
-        } catch {
-            $failure = $_
-            Write-ActiveToolVersion $toolStore $previous $stage
-            try { & $Recover } catch { throw "$($failure.Exception.Message) 已改回原本的版本，但重新啟動失敗：$($_.Exception.Message)" }
-            throw $failure
-        }
-        return [pscustomobject]@{ version = $Offer.version }
-    } finally {
-        try { if ([IO.Directory]::Exists($stage)) { [IO.Directory]::Delete($stage, $true) } } catch { }
-        $lock.Dispose()
-    }
 }
 
 # 資料格式升級過、舊版打不開的界線：目前版本（或留在本機的資料）已經過了這一版，就不能裝更早的版本
@@ -1107,6 +1006,7 @@ function Update-ToolLibrary($Body) {
         'remove' {
             if ($tool.Source -notin 'import','link') { throw '只能移除匯入的工具或網站連結。' }
             if ($tool.Source -eq 'import' -and $script:ToolProcs.ContainsKey($id)) { throw '請先停止工具再移除。' }
+            Assert-ToolNotSwitching $id
             $library.imports = @($library.imports | Where-Object id -CNE $id)
             $library.links = @($library.links | Where-Object id -CNE $id)
             $library.hidden = @($library.hidden | Where-Object { $_ -cne $id })
@@ -1115,6 +1015,7 @@ function Update-ToolLibrary($Body) {
         }
         'uninstall' {
             if ($Body.confirm -isnot [bool] -or -not $Body.confirm -or $tool.Source -ne 'managed') { throw '只能解除安裝由 Hub 下載的工具。' }
+            Assert-ToolNotSwitching $id
             if (Get-ToolStatus $tool) { throw '請先關閉工具，再解除安裝。' }
             Remove-HubDirectory $ToolUpdateStore $id
             $script:ToolUpdateOffers.Remove($id)
@@ -1131,6 +1032,7 @@ function Update-ToolLibrary($Body) {
                     throw '資料目錄包含 Hub 或工具的程式檔，請手動處理。'
                 }
             }
+            Assert-ToolNotSwitching $id
             if (Get-ToolStatus $tool) { throw '請先關閉工具，再清除資料。' }
             Remove-HubDirectory (Get-ToolDataRoot) $id
             return
@@ -1429,9 +1331,9 @@ function Get-CleanupJobView {
         label = [string]$j.Shared.label; result = $j.Result; error = $j.Error }
 }
 
-# ---------------- 安裝／更新：下載與驗證在背景，Hub 照常回應 ----------------
-# stage：download（下載中，有位元組進度）→ verify（驗證 SHA-256）→ install（解壓、切換版本、重啟工具，在主迴圈執行）→ done／failed。
-# 下載驗證完成後，下一次查詢進度時才開始安裝，讓畫面先顯示「安裝中」。一次只跑一個安裝工作。
+# ---------------- 安裝／更新／切換版本（背景執行，Hub 照常回應；一次只跑一個） ----------------
+# 步驟都在 Tool-Install.ps1，由背景 runspace 執行；要碰執行中工具清單的部分由主迴圈的 Step-UpdateJob 代做。
+# 不靠頁面輪詢往下走，關掉視窗也會裝完。stage：download → verify → install → done。
 $script:UpdateJob = $null
 
 function Get-ErrorMessage($err) {
@@ -1441,71 +1343,80 @@ function Get-ErrorMessage($err) {
 }
 
 function Start-UpdateJob($Tool, $Offer, [string]$Kind, [bool]$Restart) {
-    $progress = [hashtable]::Synchronized(@{ stage = 'download'; received = 0L; total = [long]$Offer.size })
+    $link = [hashtable]::Synchronized(@{ stage = $(if ($Offer.stored) { 'install' } else { 'download' }); received = 0L; total = [long]$Offer.size; ask = $null; answer = $null })
     $path = Join-Path ([IO.Path]::GetTempPath()) ('dev-toolbox-dl-' + [guid]::NewGuid().ToString('N') + '.zip')
     $ps = [PowerShell]::Create()
     [void]$ps.AddScript({
-        param($dir, $offer, $path, $progress)
+        param($dir, $Link, $InstallationRoot, $HubRoot, $ToolUpdateStore, $DataDir, $tool, $offer, $kind, $restart, $path)
         $ErrorActionPreference = 'Stop'
-        . (Join-Path $dir 'Tool-Updates.ps1')
-        try {
-            Get-ToolReleaseFile $offer $path 600000 $progress
-            $progress.stage = 'verify'
-            if ((Get-Item -LiteralPath $path).Length -ne [long]$offer.size -or (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -ne $offer.sha256) {
-                throw '下載檔案大小或 SHA-256 與 Release 不符。'
-            }
-        } catch {
-            Remove-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
-            throw
-        }
-        'ok'
-    }).AddArgument($PSScriptRoot).AddArgument($Offer).AddArgument($path).AddArgument($progress)
-    $script:UpdateJob = @{ Id = [guid]::NewGuid().ToString('N').Substring(0, 12); Tool = $Tool; Offer = $Offer; Kind = $Kind; Restart = $Restart
-        Path = $path; PS = $ps; Async = $ps.BeginInvoke(); Progress = $progress; State = 'running'; Result = $null; Error = '' }
+        foreach ($f in 'Tool-Updates.ps1', 'Tool-Library.ps1', 'Tool-Install.ps1') { . (Join-Path $dir $f) }
+        Invoke-UpdateWork $tool $offer $kind $restart $path
+    })
+    foreach ($a in $PSScriptRoot, $link, $InstallationRoot, $HubRoot, $script:ToolUpdateStore, $script:DataDir, $Tool, $Offer, $Kind, $Restart, $path) { [void]$ps.AddArgument($a) }
+    $script:UpdateJob = @{ Id = [guid]::NewGuid().ToString('N').Substring(0, 12); Tool = $Tool; Kind = $Kind
+        Path = $path; PS = $ps; Async = $ps.BeginInvoke(); Link = $link; Start = $null; State = 'running'; Result = $null; Error = ''; EndedAt = $null; Seen = $false }
 }
 
-function Install-CatalogTool($Tool, $Offer) {
-    $holdStore = Join-Path $ToolUpdateStore $Tool.Id
-    $hold = if ($Offer.hold) { [string]$Offer.version } else { '' }
-    return (Install-ToolRelease $ToolUpdateStore $Tool $Offer {} { Set-HeldToolVersion $holdStore $hold } { Set-HeldToolVersion $holdStore '' } -SharePython -AnyVersion:([bool]$Offer.pick))
+function Test-UpdateRunning { return [bool]($script:UpdateJob -and $script:UpdateJob.State -eq 'running') }
+
+# 正在換這個工具的版本：這段時間不能啟動、停止或移除它
+function Test-ToolSwitching([string]$Id) {
+    return ((Test-UpdateRunning) -and $script:UpdateJob.Tool.Id -ceq $Id -and $script:UpdateJob.Link.stage -eq 'install')
+}
+function Assert-ToolNotSwitching([string]$Id) {
+    if (Test-ToolSwitching $Id) { throw @{ code = 'UPDATE_BUSY'; message = '這個工具正在安裝或切換版本，請等它完成。' } }
 }
 
-function Complete-UpdateJob($j) {
-    $offer = if ($j.Offer -is [hashtable]) { $j.Offer.Clone() } else { $j.Offer.PSObject.Copy() }
-    if ($offer -is [hashtable]) { $offer.preparedZip = $j.Path }
-    else { $offer | Add-Member -NotePropertyName preparedZip -NotePropertyValue $j.Path -Force }
-    switch ($j.Kind) {
-        'hub' { return (Invoke-HubUpdate $j.Tool $offer) }
-        'catalog' { return (Install-CatalogTool $j.Tool $offer) }
-        default { return (Invoke-ToolUpdate $j.Tool $offer $j.Restart) }
+# 主迴圈每一輪呼叫一次：代做背景要求的步驟，並收下結果。每次都很快回來，啟動工具也是分次檢查。
+function Step-UpdateJob {
+    $j = $script:UpdateJob
+    if (-not $j) { return }
+    if ($j.State -ne 'running') {
+        # Hub 更新完成：等頁面讀到新網址再關閉；頁面已經關掉時最多等 5 秒
+        if ($j.Kind -eq 'hub' -and $j.State -eq 'done' -and ($j.Seen -or ((Get-Date) - $j.EndedAt).TotalSeconds -gt 5)) { $script:Shutdown = $true }
+        return
     }
+    $id = [string]$j.Tool.Id
+    if ($j.Link.ask) {
+        $answer = @{ value = $null; error = '' }
+        try {
+            switch ($j.Link.ask) {
+                'status' { $answer.value = Get-ToolStatus $j.Tool }
+                'version' { $answer.value = [string](Get-Tools | Where-Object Id -CEQ $id).Version }
+                'stopped' {
+                    $script:ToolProcs.Remove($id)
+                    Save-KeptTools
+                }
+                'start' {
+                    if (-not $j.Start) { $j.Start = Start-ToolBegin $id }
+                    $r = Step-ToolStart $j.Start
+                    if ($null -eq $r) { return }
+                    $answer.value = $r
+                }
+            }
+        } catch { $answer.error = Get-ErrorMessage $_ }
+        $j.Start = $null
+        $j.Link.ask = $null
+        $j.Link.answer = $answer
+        return
+    }
+    if (-not $j.Async.IsCompleted) { return }
+    try {
+        $out = $j.PS.EndInvoke($j.Async)
+        if ($j.PS.HadErrors -and $j.PS.Streams.Error.Count -gt 0) { throw $j.PS.Streams.Error[0].Exception }
+        $j.Result = @($out) | Select-Object -Last 1
+        $j.State = 'done'; $j.Link.stage = 'done'
+    } catch {
+        $j.Error = Get-ErrorMessage $_; $j.State = 'failed'
+    } finally { $j.PS.Dispose(); $j.EndedAt = Get-Date }
 }
 
 function Get-UpdateJobView {
     $j = $script:UpdateJob
     if (-not $j) { return $null }
-    if ($j.State -eq 'running') {
-        if ($j.Progress.stage -in 'download', 'verify') {
-            if ($j.Async.IsCompleted) {
-                try {
-                    [void]$j.PS.EndInvoke($j.Async)
-                    if ($j.PS.HadErrors -and $j.PS.Streams.Error.Count -gt 0) { throw $j.PS.Streams.Error[0].Exception }
-                    $j.Progress.stage = 'install'
-                } catch {
-                    $j.Error = "下載失敗：$(Get-ErrorMessage $_)"; $j.State = 'failed'
-                } finally { $j.PS.Dispose() }
-            }
-        } elseif ($j.Progress.stage -eq 'install') {
-            try {
-                $j.Result = Complete-UpdateJob $j
-                $j.State = 'done'; $j.Progress.stage = 'done'
-            } catch {
-                $j.Error = Get-ErrorMessage $_; $j.State = 'failed'
-            } finally { Remove-Item -LiteralPath $j.Path -Force -ErrorAction SilentlyContinue }
-        }
-    }
-    return [pscustomobject]@{ id = $j.Id; toolId = [string]$j.Tool.Id; kind = $j.Kind; state = $j.State; stage = [string]$j.Progress.stage
-        received = [long]$j.Progress.received; total = [long]$j.Progress.total; result = $j.Result; error = $j.Error }
+    if ($j.State -ne 'running') { $j.Seen = $true }
+    return [pscustomobject]@{ id = $j.Id; toolId = [string]$j.Tool.Id; name = [string]$j.Tool.Name; kind = $j.Kind; state = $j.State; stage = [string]$j.Link.stage
+        received = [long]$j.Link.received; total = [long]$j.Link.total; result = $j.Result; error = $j.Error }
 }
 
 # ---------------- 延後回應 ----------------
@@ -1924,42 +1835,25 @@ function Route-Request($req, $ctx) {
                 $checked.offer.version -cne [string]$b.version -or $checked.expires -lt (Get-Date)) {
                 throw @{ code = 'UPDATE_EXPIRED'; message = '請重新檢查更新後再安裝。' }
             }
-            # 新介面帶 async：下載在背景、回傳工作 id，畫面輪詢 /api/tools/update/progress 顯示進度；
-            # 沒帶 async（舊介面）維持原本的同步行為
-            if ($b.async -is [bool] -and $b.async -and -not $checked.offer.stored) {
-                $busy = Get-UpdateJobView
-                if ($busy -and $busy.state -eq 'running') { throw @{ code = 'UPDATE_BUSY'; message = '另一個安裝或更新正在進行中，請等它完成。' } }
-                $kind = if ($t.Id -eq 'dev-toolbox') { 'hub' } elseif ($t.Source -eq 'catalog') { 'catalog' } else { 'tool' }
-                $restart = $b.restart -is [bool] -and $b.restart
-                if ($kind -eq 'hub' -and -not $restart) { throw '請確認重新啟動 Hub。' }
-                if ($kind -eq 'tool') {
-                    $running = Get-ToolStatus $t
-                    if ($running -and -not $running.managed) { throw '請先關閉在 Hub 外啟動的工具，再重新更新。' }
-                    if ($running -and -not $restart) { throw '工具已開始執行，請重新檢查更新並確認重新啟動。' }
-                }
-                $offers.Remove($t.Id)
-                Start-UpdateJob $t $checked.offer $kind $restart
-                Send-JsonRaw $ctx ([pscustomobject]@{ ok = $true; job = (Get-UpdateJobView) })
-                return
+            if (Test-UpdateRunning) { throw @{ code = 'UPDATE_BUSY'; message = '另一個安裝或更新正在進行中，請等它完成。' } }
+            $kind = if ($t.Id -eq 'dev-toolbox') { 'hub' } elseif ($t.Source -eq 'catalog') { 'catalog' } else { 'tool' }
+            $restart = $b.restart -is [bool] -and $b.restart
+            if ($kind -eq 'hub' -and -not $restart) { throw '請確認重新啟動 Hub。' }
+            if ($kind -eq 'tool') {
+                $running = Get-ToolStatus $t
+                if ($running -and -not $running.managed) { throw '請先關閉在 Hub 外啟動的工具，再重新更新。' }
+                if ($running -and -not $restart) { throw '工具已開始執行，請重新檢查更新並確認重新啟動。' }
             }
             $offers.Remove($t.Id)
-            $busy = Get-UpdateJobView
-            if ($busy -and $busy.state -eq 'running') { throw @{ code = 'UPDATE_BUSY'; message = '另一個安裝或更新正在進行中，請等它完成。' } }
-            if ($t.Id -eq 'dev-toolbox') {
-                if ($b.restart -isnot [bool] -or -not $b.restart) { throw '請確認重新啟動 Hub。' }
-                $result = Invoke-HubUpdate $t $checked.offer
-            } elseif ($t.Source -eq 'catalog') {
-                $result = Install-CatalogTool $t $checked.offer
-            } else {
-                $result = Invoke-ToolUpdate $t $checked.offer ($b.restart -is [bool] -and $b.restart)
-            }
-            Send-JsonRaw $ctx @{ ok = $true; result = $result }
+            Start-UpdateJob $t $checked.offer $kind $restart
+            Send-JsonRaw $ctx ([pscustomobject]@{ ok = $true; job = (Get-UpdateJobView) })
             return
         }
         '/api/tools/start' {
             $b = Read-JsonBody $req
             $id = [string]$b.id
             if (-not $id) { throw @{ code = 'BAD_ARGS'; message = '缺少 id' } }
+            Assert-ToolNotSwitching $id
             $st = Start-ToolBegin $id
             if ($st.Done) { Send-JsonRaw $ctx ([pscustomobject]@{ ok = $true; result = $st.Result }); return }
             $ctx.Deferred = @{ State = $st; Poll = {
@@ -1975,6 +1869,7 @@ function Route-Request($req, $ctx) {
             $b = Read-JsonBody $req
             $id = [string]$b.id
             if (-not $id) { throw @{ code = 'BAD_ARGS'; message = '缺少 id' } }
+            Assert-ToolNotSwitching $id
             $ctx.Deferred = @{ State = (Stop-ToolBegin $id); Poll = {
                 param($s, $c)
                 $r = Step-ToolStop $s
@@ -2024,6 +1919,8 @@ function Route-Request($req, $ctx) {
             return
         }
         '/api/shutdown' {
+            # 切換版本做到一半不能關，否則工具可能停在未完成的狀態；下載中可以關
+            if ((Test-UpdateRunning) -and $script:UpdateJob.Link.stage -eq 'install') { throw @{ code = 'UPDATE_BUSY'; message = "正在安裝或切換 $($script:UpdateJob.Tool.Name) 的版本，完成後再關閉 Hub。" } }
             $script:Shutdown = $true
             Send-JsonRaw $ctx ([pscustomobject]@{ ok = $true; result = [pscustomobject]@{ closing = $true } })
             return
@@ -2156,9 +2053,14 @@ try {
             if ($hctx) { Handle-Client $hctx }
         }
         Step-PendingResponses
+        Step-UpdateJob
     }
 } finally {
     Stop-FolderPicker
+    if (Test-UpdateRunning) {
+        try { $script:UpdateJob.PS.Stop() } catch { }
+        Remove-Item -LiteralPath $script:UpdateJob.Path -Force -ErrorAction SilentlyContinue
+    }
     foreach ($p in @($script:Pending)) { try { $p.H.Response.Abort() } catch { } }
     try { $listener.Stop(); $listener.Close() } catch { }
     $keepOnExit = [bool](Get-HubSettings).keepTools

@@ -1,0 +1,172 @@
+﻿# Tool-Install.ps1 — 安裝、更新與切換版本。整段在背景 runspace 執行（Hub-Web.ps1 的 Start-UpdateJob），Hub 照常回應。
+# 只有主迴圈才能碰的狀態（執行中的工具清單、啟動工具）用 Invoke-HubMain 請主迴圈做，做完才往下走。
+# 需要先載入 Tool-Updates.ps1 與 Tool-Library.ps1，並設定 $InstallationRoot、$HubRoot、$ToolUpdateStore、$DataDir、$Link。
+
+function Invoke-HubMain([string]$Name) {
+    # 主迴圈在 Step-UpdateJob 看到 ask 就執行，再把 @{ value; error } 放進 answer
+    $Link.answer = $null
+    $Link.ask = $Name
+    while (-not $Link.answer) { Start-Sleep -Milliseconds 40 }
+    $answer = $Link.answer
+    if ($answer.error) { throw $answer.error }
+    return $answer.value
+}
+
+function Invoke-ToolHttp([string]$Url, [string]$Method, [int]$TimeoutMs) {
+    # 對工具打 HTTP（health／shutdown）。失敗回 $null，不擲例外。
+    try {
+        $req = [System.Net.HttpWebRequest]::Create($Url)
+        $req.Method = $Method
+        $req.Timeout = $TimeoutMs
+        $req.ReadWriteTimeout = $TimeoutMs
+        if ($Method -eq 'POST') {
+            $req.ContentType = 'application/json'
+            $req.Headers.Add('X-Toolbox-Request', '1')
+            $body = [System.Text.Encoding]::UTF8.GetBytes('{}')
+            $req.ContentLength = $body.Length
+            $s = $req.GetRequestStream(); $s.Write($body, 0, $body.Length); $s.Close()
+        }
+        $resp = $req.GetResponse()
+        $reader = New-Object System.IO.StreamReader($resp.GetResponseStream())
+        $text = $reader.ReadToEnd()
+        $resp.Close()
+        return ($text | ConvertFrom-Json)
+    } catch { return $null }
+}
+
+# 請工具自己關閉並等它結束；沒有在期限內結束就回傳 $false，不強制結束
+function Stop-RunningTool([string]$Url, [int]$ProcessId) {
+    try { $proc = [Diagnostics.Process]::GetProcessById($ProcessId) } catch { return $true }   # 已經不在了
+    [void](Invoke-ToolHttp "$Url/api/shutdown" 'POST' 1500)
+    return $proc.WaitForExit(5000)
+}
+
+function Invoke-HubUpdate($Tool, $Offer) {
+    $state = @{ process = $null; url = $null }
+    $result = Install-ToolRelease $ToolUpdateStore $Tool $Offer {} {
+        $dir = Resolve-ToolUpdateDir $ToolUpdateStore $Tool.Id $Tool.Version $Tool.Dir
+        $entry = Join-Path $dir 'hub\Hub-Web.ps1'
+        $log = Join-Path $DataDir ('jobs\hub-update-' + [guid]::NewGuid().ToString('N'))
+        $arguments = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ('"{0}"' -f $entry),
+            '-Force', '-InstallationRoot', ('"{0}"' -f $InstallationRoot), '-DataDir', ('"{0}"' -f $DataDir))
+        $state.process = Start-Process -FilePath 'powershell.exe' -ArgumentList $arguments -WorkingDirectory $dir `
+            -WindowStyle Hidden -PassThru -RedirectStandardOutput "$log.out" -RedirectStandardError "$log.err"
+        $deadline = (Get-Date).AddSeconds(25)
+        while ((Get-Date) -lt $deadline -and -not $state.process.HasExited) {
+            $line = Get-Content -LiteralPath "$log.out" -TotalCount 1 -ErrorAction SilentlyContinue
+            if ($line -match '^READY (http://127\.0\.0\.1:\d+)$') {
+                $url = $Matches[1]
+                $health = Invoke-ToolHttp "$url/api/health" 'GET' 1000
+                if ($health.ok -and $health.id -ceq $Tool.Id -and $health.version -ceq $Offer.version -and $health.pid -eq $state.process.Id) {
+                    $state.url = $url
+                    return
+                }
+            }
+            Start-Sleep -Milliseconds 250
+        }
+        throw "新版 Hub 啟動失敗，請查看 $log.err"
+    } {
+        if ($state.process -and -not $state.process.HasExited) { Stop-Process -Id $state.process.Id -Force }
+    }
+    return @{ version = $result.version; url = $state.url }
+}
+
+function Install-CatalogTool($Tool, $Offer) {
+    $holdStore = Join-Path $ToolUpdateStore $Tool.Id
+    $hold = if ($Offer.hold) { [string]$Offer.version } else { '' }
+    return (Install-ToolRelease $ToolUpdateStore $Tool $Offer {} { Set-HeldToolVersion $holdStore $hold } { Set-HeldToolVersion $holdStore '' } -SharePython -AnyVersion:([bool]$Offer.pick))
+}
+
+function Invoke-ToolUpdate($Tool, $Offer, [bool]$RestartConfirmed) {
+    $id = $Tool.Id
+    $running = Invoke-HubMain 'status'
+    if ($running -and -not $running.managed) { throw '請先關閉在 Hub 外啟動的工具，再重新更新。' }
+    if ($running -and -not $RestartConfirmed) { throw '工具已開始執行，請重新檢查更新並確認重新啟動。' }
+    $state = @{ stopped = $false }
+    $store = if ($Tool.Source -eq 'import') { Get-ImportedToolStore $Tool.ImportPath $id } else { $ToolUpdateStore }
+    $holdStore = Join-Path $store $id
+    $holdBefore = Read-HeldToolVersion $holdStore
+    $before = {
+        if ($running) {
+            # Let update fail if the tool refuses to stop, without force-killing active work.
+            if (-not (Stop-RunningTool $running.url $running.pid)) { throw '這個工具沒有自己關閉，版本沒有變。請先按「停止」，再試一次。' }
+            [void](Invoke-HubMain 'stopped')
+            $state.stopped = $true
+        }
+        Set-HeldToolVersion $holdStore $(if ($Offer.hold) { $Offer.version } else { '' })
+    }
+    $after = {
+        if ($Offer.pick -and [string](Invoke-HubMain 'version') -cne $Offer.version) { throw '切換後讀到的版本不符。' }
+        if ($state.stopped) {
+            $started = Invoke-HubMain 'start'
+            $health = Invoke-ToolHttp "$($started.url)/api/health" 'GET' 2000
+            if (-not $health.ok -or $health.id -cne $id) {
+                if (-not (Stop-RunningTool $started.url $started.pid)) {
+                    try { & taskkill.exe /T /F /PID $started.pid 2>&1 | Out-Null } catch { }
+                }
+                [void](Invoke-HubMain 'stopped')
+                throw $(if ($Offer.pick) { '選定的版本未通過健康檢查。' } else { '新版未通過健康檢查。' })
+            }
+        }
+    }
+    $recover = {
+        Set-HeldToolVersion $holdStore $holdBefore
+        if ($state.stopped) { [void](Invoke-HubMain 'start') }
+    }
+    if ($Offer.stored) { return (Switch-StoredTool $store $Tool $Offer $before $after $recover) }
+    return (Install-ToolRelease $store $Tool $Offer $before $after $recover -SharePython:($Tool.Source -eq 'managed') -AnyVersion:([bool]$Offer.pick))
+}
+
+# 切換到本機已有的版本（不下載）。bundled：改回工具資料夾內附的版本，只要拿掉版本指標。
+function Switch-StoredTool([string]$Store, $Tool, $Offer, [scriptblock]$BeforeSwitch, [scriptblock]$AfterSwitch, [scriptblock]$Recover) {
+    $toolStore = Join-Path $Store $Tool.Id
+    [void][IO.Directory]::CreateDirectory($toolStore)
+    $lock = [IO.File]::Open((Join-Path $toolStore 'update.lock'), 'OpenOrCreate', 'ReadWrite', 'None')
+    $stage = Join-Path $toolStore ('.stage-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+    try {
+        if (-not $Offer.bundled -and -not (Test-StoredToolVersion $toolStore $Tool.Id $Offer.version)) { throw '本機的這個版本已經不在或不完整，請重新選擇。' }
+        $previous = Read-ActiveToolVersion $toolStore
+        [void][IO.Directory]::CreateDirectory($stage)
+        try {
+            & $BeforeSwitch
+            Write-ActiveToolVersion $toolStore $(if ($Offer.bundled) { '' } else { $Offer.version }) $stage
+            & $AfterSwitch
+        } catch {
+            $failure = $_
+            Write-ActiveToolVersion $toolStore $previous $stage
+            try { & $Recover } catch { throw "$($failure.Exception.Message) 已改回原本的版本，但重新啟動失敗：$($_.Exception.Message)" }
+            throw $failure
+        }
+        return [pscustomobject]@{ version = $Offer.version }
+    } finally {
+        try { if ([IO.Directory]::Exists($stage)) { [IO.Directory]::Delete($stage, $true) } } catch { }
+        $lock.Dispose()
+    }
+}
+
+# 一個安裝工作的全部步驟；進度寫進 $Link（stage、received）
+function Invoke-UpdateWork($Tool, $Offer, [string]$Kind, [bool]$Restart, [string]$ZipPath) {
+    try {
+        if (-not $Offer.stored) {
+            try {
+                Get-ToolReleaseFile $Offer $ZipPath 600000 $Link
+                $Link.stage = 'verify'
+                if ((Get-Item -LiteralPath $ZipPath).Length -ne [long]$Offer.size -or (Get-FileHash -LiteralPath $ZipPath -Algorithm SHA256).Hash -ne $Offer.sha256) {
+                    throw '下載檔案大小或 SHA-256 與 Release 不符。'
+                }
+            } catch {
+                $ex = $_.Exception; while ($ex.InnerException) { $ex = $ex.InnerException }
+                throw "下載失敗：$($ex.Message)"
+            }
+            $Offer | Add-Member -NotePropertyName preparedZip -NotePropertyValue $ZipPath -Force
+        }
+        $Link.stage = 'install'
+        switch ($Kind) {
+            'hub' { return (Invoke-HubUpdate $Tool $Offer) }
+            'catalog' { return (Install-CatalogTool $Tool $Offer) }
+            default { return (Invoke-ToolUpdate $Tool $Offer $Restart) }
+        }
+    } finally {
+        if ($ZipPath) { Remove-Item -LiteralPath $ZipPath -Force -ErrorAction SilentlyContinue }
+    }
+}

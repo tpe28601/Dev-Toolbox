@@ -1092,7 +1092,6 @@ function packageDetails(update) {
 }
 
 // 安裝／更新進度：下載有百分比與已下載大小；驗證、安裝階段用不定進度條。
-// 新伺服器回傳 job 後輪詢 /api/tools/update/progress；舊伺服器直接回傳 result（維持原本行為）。
 const INSTALL_STAGES = { download: '下載中', verify: '驗證檔案中', install: '安裝中（解壓並切換版本）', done: '完成' };
 function fmtMB(n) { return (Number(n || 0) / 1048576).toFixed(1); }
 function renderInstallProgress(job) {
@@ -1112,25 +1111,58 @@ function renderInstallProgress(job) {
     : stage === 'install' ? '需要幾秒鐘，請不要關閉 Hub。' : '';
 }
 async function downloadAndInstall(name, request) {
-  $('installProgressTitle').textContent = name;
-  renderInstallProgress(null);
-  installProgress.showModal();
+  openInstallProgress(name, null);
   try {
     // Let the browser paint the progress dialog before starting the request.
     await new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0)));
-    const started = await apiPost('/api/tools/update/apply', { ...request, async: true });
-    if (!started.job) return started;   // 舊伺服器：同步完成
-    for (let job = started.job; ;) {
-      renderInstallProgress(job);
-      if (job.state === 'done') return { result: job.result };
-      if (job.state === 'failed') throw new Error(job.error || '安裝失敗。');
-      await new Promise((resolve) => setTimeout(resolve, 400));
-      ({ job } = await apiGet('/api/tools/update/progress'));
-      if (!job) throw new Error('找不到安裝工作，請重新檢查更新。');
-    }
+    return { result: await followInstall((await apiPost('/api/tools/update/apply', request)).job) };
   } finally {
     installProgress.close();
   }
+}
+function openInstallProgress(name, job) {
+  $('installProgressTitle').textContent = name;
+  renderInstallProgress(job);
+  installProgress.showModal();
+}
+// 安裝在 Hub 背景進行，這裡只負責顯示進度；偶爾一次查不到不算失敗
+async function followInstall(job) {
+  for (let missed = 0; ;) {
+    renderInstallProgress(job);
+    if (job.state === 'done') return job.result;
+    if (job.state === 'failed') throw new Error(job.error || '安裝失敗。');
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    let next;
+    try { next = (await apiGet('/api/tools/update/progress')).job; missed = 0; }
+    catch (err) { if (++missed >= 5) throw err; continue; }
+    if (!next || next.id !== job.id) throw new Error('找不到安裝工作，請重新檢查更新。');
+    job = next;
+  }
+}
+// 重新開啟頁面時安裝還沒做完：接著顯示進度
+async function resumeInstall() {
+  let job;
+  try { ({ job } = await apiGet('/api/tools/update/progress')); } catch (_) { return; }
+  if (!job || job.state !== 'running') return;
+  const id = job.toolId, name = job.name || id;
+  state.busy[id] = 'update';
+  openInstallProgress(name, job);
+  try {
+    const result = await followInstall(job);
+    if (job.kind === 'hub') { openUpdatedHub(result); return; }
+    toast('ok', `${name} v${result.version} 已安裝。`);
+  } catch (err) {
+    toast('danger', `${name} 安裝失敗：${err.message}`, 7000);
+  } finally {
+    installProgress.close();
+    updateChecks.delete(id);
+    delete state.busy[id];
+    await refresh();
+  }
+}
+function openUpdatedHub(result) {
+  state.hubClosed = true;
+  location.replace(`${result.url}/?page=settings${inAppWindow ? '&window=app' : ''}`);
 }
 
 // ---------- 更新說明（GitHub Release 內文；伺服器有一小時快取）----------
@@ -1359,8 +1391,7 @@ async function applyUpdate(tool) {
   try {
     const { result } = await downloadAndInstall(name, { id, version: update.version, restart: isHub || Boolean(running) });
     if (isHub) {
-      state.hubClosed = true;
-      location.replace(`${result.url}/?page=settings${inAppWindow ? '&window=app' : ''}`);
+      openUpdatedHub(result);
       return;
     }
     destroyFrame(id);
@@ -2670,4 +2701,5 @@ new MutationObserver(syncNavFade).observe(els.nav, { childList: true });
   } catch (_) { /* 拿不到版本不影響使用 */ }
   await refresh();
   startPolling();
+  resumeInstall();
 })();
