@@ -1528,7 +1528,7 @@ function Get-ErrorMessage($err) {
     return $ex.Message
 }
 
-function Start-UpdateJob($Tool, $Offer, [string]$Kind, [bool]$Restart, [switch]$SkipBusy) {
+function Start-UpdateJob($Tool, $Offer, [string]$Kind, [bool]$Restart, [switch]$SkipBusy, $Confirmed) {
     $link = [hashtable]::Synchronized(@{ stage = $(if ($Offer.stored) { 'install' } else { 'download' }); received = 0L; total = [long]$Offer.size; ask = $null; answer = $null; skipBusy = [bool]$SkipBusy; skipped = '' })
     $path = Join-Path ([IO.Path]::GetTempPath()) ('dev-toolbox-dl-' + [guid]::NewGuid().ToString('N') + '.zip')
     $ps = [PowerShell]::Create()
@@ -1540,16 +1540,21 @@ function Start-UpdateJob($Tool, $Offer, [string]$Kind, [bool]$Restart, [switch]$
     })
     foreach ($a in $PSScriptRoot, $link, $InstallationRoot, $HubRoot, $script:ToolUpdateStore, $script:DataDir, $Port, $Tool, $Offer, $Kind, $Restart, $path) { [void]$ps.AddArgument($a) }
     $script:UpdateJob = @{ Id = [guid]::NewGuid().ToString('N').Substring(0, 12); Tool = $Tool; Kind = $Kind
-        Path = $path; PS = $ps; Async = $ps.BeginInvoke(); Link = $link; Start = $null; Ask = $null; State = 'running'; Result = $null; Error = ''; EndedAt = $null; Seen = $false }
+        Path = $path; PS = $ps; Async = $ps.BeginInvoke(); Link = $link; Confirmed = $Confirmed; Start = $null; Ask = $null; State = 'running'; Result = $null; Error = ''; EndedAt = $null; Seen = $false }
 }
 
 # 工具現在能不能停下來更新：可以回傳空字串，不行回傳原因。先用 Request-JobsFresh 重查過再呼叫
-function Get-ToolBusyReason([string]$Id) {
+# $Confirmed：單獨更新時使用者在確認視窗看過的 @{ jobs = 工作 id; unknown = 當時就查不到狀態 }，這些不擋
+function Get-ToolBusyReason([string]$Id, $Confirmed) {
     if ($script:JobToolIds -cnotcontains $Id) { return '' }   # 不會回報工作的工具，確認視窗已經提醒
-    if ((Get-JobsInfo $Id).status -ne 'ok') { return '查不到目前的工作狀態' }
-    $n = @(Get-ActiveJobs $Id).Count
-    if ($n) { return "有 $n 個工作在進行" }
-    return ''
+    if ((Get-JobsInfo $Id).status -ne 'ok') {
+        if ($Confirmed.unknown) { return '' }
+        return '查不到目前的工作狀態'
+    }
+    $jobs = @(Get-ActiveJobs $Id | Where-Object { @($Confirmed.jobs) -cnotcontains [string]$_.id })
+    if (-not $jobs.Count) { return '' }
+    if ($Confirmed) { return "確認之後又有新的工作（$((@($jobs | Select-Object -First 3).title) -join '、')）" }
+    return "有 $($jobs.Count) 個工作在進行"
 }
 
 # ---------------- 全部更新：依序一個一個裝，不靠頁面往下走 ----------------
@@ -1644,7 +1649,9 @@ function Step-UpdateJob {
                 'busy' {
                     if (-not $j.Ask) { $j.Ask = Request-JobsFresh }
                     if (-not (Test-JobsFresh $j.Ask)) { return }
-                    $answer.value = Get-ToolBusyReason $id
+                    # 工具中途重新啟動過，工作編號可能從頭算，先前的確認就不算數
+                    $ok = if ($j.Confirmed -and $j.Confirmed.pid -eq [int](Get-ToolStatus $j.Tool).pid) { $j.Confirmed } elseif ($j.Confirmed) { @{ jobs = @(); unknown = $false } }
+                    $answer.value = Get-ToolBusyReason $id $ok
                 }
                 'stopped' {
                     $script:ToolProcs.Remove($id)
@@ -2119,7 +2126,9 @@ function Route-Request($req, $ctx) {
                 if ($running -and -not $restart) { throw '工具已開始執行，請重新檢查更新並確認重新啟動。' }
             }
             $offers.Remove($t.Id)
-            Start-UpdateJob $t $checked.offer $kind $restart
+            # 頁面傳來確認視窗列出的工作；停止前重查時，只有這些可以中斷
+            $confirmed = @{ jobs = @($b.jobs | Where-Object { $_ } | ForEach-Object { [string]$_ }); unknown = ($b.jobsUnknown -is [bool] -and $b.jobsUnknown); pid = $(if ($kind -eq 'tool' -and $running) { [int]$running.pid } else { 0 }) }
+            Start-UpdateJob $t $checked.offer $kind $restart -Confirmed $confirmed
             Send-JsonRaw $ctx ([pscustomobject]@{ ok = $true; job = (Get-UpdateJobView) })
             return
         }

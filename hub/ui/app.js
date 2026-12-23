@@ -630,6 +630,11 @@ function interruptNote(tools) {
   ].filter(Boolean).join('\n');
 }
 
+// 更新時一起送出：確認視窗列過的工作可以中斷；確認之後才開始的，Hub 會停下來不更新
+function confirmedJobs(t) {
+  return { jobs: toolJobs(t).map((j) => String(j.id)), jobsUnknown: Boolean(t.jobs && t.jobsInfo && t.jobsInfo.status !== 'ok') };
+}
+
 function hubRestartNote() {
   const stops = state.tools.filter((t) => t.running && t.running.managed && !t.running.keep);
   return stops.length ? `Hub 會重新啟動，並停止 ${stops.map((t) => t.name).join('、')}。\n${interruptNote(stops)}` : 'Hub 會重新啟動。';
@@ -1398,6 +1403,7 @@ async function pickVersion(tool, r) {
     return;
   } finally { btn.classList.remove('is-busy'); }
   if (running) await freshTools();
+  const shown = state.tools.find((t) => t.id === id) || live;   // 確認視窗列的工作以這一刻為準
   if (notesFor !== mine || !notesDialog.open) return;   // 等待時關掉視窗或換看別的工具
   notesDialog.close();
   const older = tool.version && compareVersions(r.version, tool.version) < 0;
@@ -1405,15 +1411,16 @@ async function pickVersion(tool, r) {
   const details = [
     tool.version ? `${name} v${tool.version} → v${offer.version}` : `${name} v${offer.version}`,
     offer.stored ? '本機已有這一版，不用下載。' : packageDetails(offer),
-    running ? `工具會重新啟動。${interruptNote([state.tools.find((t) => t.id === id) || live])}` : '',
+    running ? `工具會重新啟動。${interruptNote([shown])}` : '',
     older ? '工具的資料和設定不會跟著退回；新版改過格式的資料，舊版可能讀不到。' : '',
     offer.hold ? '會停在這一版，不再提醒更新。' : '',
   ].filter(Boolean).join('\n\n');
+  const confirmed = running ? confirmedJobs(shown) : {};
   if (!await confirmDialog(`${verb} ${name}`, details, { label: offer.stored ? '切換版本' : '下載並安裝', icon: older ? 'history' : 'download' })) return;
   state.busy[id] = 'update';
   renderAll();
   try {
-    const { result } = await downloadAndInstall(name, { id, version: offer.version, pick: true, restart: Boolean(running) });
+    const { result } = await downloadAndInstall(name, { id, version: offer.version, pick: true, restart: Boolean(running), ...confirmed });
     destroyFrame(id);
     toast('ok', `${name} 已${verb === '更新' ? '更新至' : verb === '退回' ? '退回' : '安裝'} v${result.version}。`);
   } catch (err) {
@@ -1523,12 +1530,13 @@ async function applyUpdate(tool) {
     isHub ? hubRestartNote()
       : running ? `工具會重新啟動。${interruptNote([tool])}` : '',
   ].filter(Boolean).join('\n\n');
+  const confirmed = !isHub && running ? confirmedJobs(tool) : {};
   if (!await confirmDialog('下載並安裝更新', details, { label: '下載並安裝', icon: 'download', notes: update.notes,
     link: update.page ? { url: update.page } : null })) return;
   state.busy[id] = 'update';
   renderAll();
   try {
-    const { result } = await downloadAndInstall(name, { id, version: update.version, restart: isHub || Boolean(running) });
+    const { result } = await downloadAndInstall(name, { id, version: update.version, restart: isHub || Boolean(running), ...confirmed });
     if (isHub) {
       await openUpdatedHub(result);
       return;

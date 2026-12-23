@@ -101,10 +101,11 @@ function Invoke-ToolUpdate($Tool, $Offer, [bool]$RestartConfirmed) {
     $holdBefore = Read-HeldToolVersion $holdStore
     $before = {
         if ($running) {
-            # 全部更新：下載期間可能又開始了工作，停止前再確認一次，有就跳過
-            if ($Link.skipBusy) {
-                $busy = Invoke-HubMain 'busy'
-                if ($busy) { $Link.skipped = $busy; throw $busy }
+            # 下載期間可能又開始了工作，停止前再確認一次。全部更新有工作就跳過；單獨更新只放行確認視窗列過的工作
+            $busy = Invoke-HubMain 'busy'
+            if ($busy) {
+                if ($Link.skipBusy) { $Link.skipped = $busy; throw $busy }
+                throw "$busy，所以沒有停止工具，版本沒有變。請等工作完成，或再更新一次。"
             }
             # Let update fail if the tool refuses to stop, without force-killing active work.
             if (-not (Stop-RunningTool $running.url $running.pid $id)) { throw '這個工具沒有自己關閉，版本沒有變。請先按「停止」，再試一次。' }

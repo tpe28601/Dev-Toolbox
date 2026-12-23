@@ -45,7 +45,7 @@ Dev-Toolbox Hub：本機工具主控台（只綁 127.0.0.1）。
 - `GET /api/tools` 的 `jobsInfo`：`status` 是 `ok`、`retry`（剛查不到，重試中）、`stale`（資料已過期）、`unknown`（還沒查到過）；`at` 是最後查到的時間
 - `POST /api/tools/jobs/refresh`（馬上重查所有工具的工作，查完才回應；停止、更新、關閉 Hub 前用）
 - `POST /api/tools/start`、`POST /api/tools/stop`（需 `X-Toolbox-Request: 1` + JSON）
-- `POST /api/tools/update/check`（`id`；`list: true` 回傳各版的更新說明與能不能安裝）、`POST /api/tools/update/pick`（`id`、`version`，選定一個版本）、`POST /api/tools/update/apply`（`id`、`version`、`restart`；安裝選定的版本時帶 `pick: true`）
+- `POST /api/tools/update/check`（`id`；`list: true` 回傳各版的更新說明與能不能安裝）、`POST /api/tools/update/pick`（`id`、`version`，選定一個版本）、`POST /api/tools/update/apply`（`id`、`version`、`restart`；安裝選定的版本時帶 `pick: true`；工具執行中時，`jobs` 是使用者確認可以中斷的工作 id，`jobsUnknown: true` 表示確認時就查不到狀態。停止前重查到其他工作時不更新）
 - `POST /api/tools/update/all`（`items: [{ id, version }]`，依序更新多個工具）、`GET /api/tools/update/progress`（`job` 是目前的安裝，`queue` 是全部更新的各列狀態）
 - `POST /api/tools/library`（安裝清單的匯入、連結及顯示設定）、`POST /api/tools/folder`（選取本機資料夾）
 - `POST /api/settings`、`POST /api/python/check`、`POST /api/shutdown`
