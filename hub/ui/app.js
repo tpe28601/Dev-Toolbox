@@ -804,6 +804,7 @@ const ACT_ICON = { ok: 'circle-check', warn: 'triangle-alert', fail: 'circle-x' 
 const ACT_BADGE = {
   warn: ['tb-badge tb-badge--warn', '成功但有略過'],
   fail: ['tb-badge tb-badge--danger', '失敗'],
+  stopped: ['tb-badge', '已取消'],
 };
 
 function dayLabel(ms) {
@@ -817,7 +818,7 @@ function todayStart() { const n = new Date(); return new Date(n.getFullYear(), n
 const TL_TONE = { ok: 'ok', warn: 'warn', fail: 'danger' };
 
 // 「最近的工作」上方：會回報工作的工具，各自最近一次的結果（伺服器回傳 tools；舊伺服器沒有就不顯示）
-const ACT_LAST = { ok: ['ok', '成功'], warn: ['warn', '成功但有略過'], fail: ['danger', '失敗'] };
+const ACT_LAST = { ok: ['ok', '成功'], warn: ['warn', '成功但有略過'], fail: ['danger', '失敗'], stopped: ['', '已取消'] };
 function renderActTools() {
   const sources = (state.activity && state.activity.tools) || [];
   const box = $('dashActTools');
@@ -935,7 +936,7 @@ function renderMetrics() {
   const acts = ((state.activity && state.activity.result) || []).filter((a) => a.time >= todayStart());
   // 今天的數字由 Hub 算（清單只有最近 40 筆，工作多時會少算）；舊伺服器沒有就用清單算
   const today = state.activity?.today || { total: acts.length, fail: acts.filter((a) => a.status === 'fail').length, warn: acts.filter((a) => a.status === 'warn').length };
-  const { total, fail: fails, warn: warns } = today;
+  const { total, fail: fails, warn: warns, stopped = 0 } = today;
   const metric = (tone, label, value, sub, onClick, title) => {
     const m = el(onClick ? 'button' : 'div', 'tb-metric' + (tone ? ` tb-metric--${tone}` : ''));
     if (onClick) { m.type = 'button'; m.addEventListener('click', onClick); }
@@ -950,7 +951,7 @@ function renderMetrics() {
     metric(upd.length ? 'warn' : '', '可以更新', pending && !upd.length ? '…' : upd.length,
       upd.length ? upd.map((t) => `${t.name} v${updateOffer(t).version}`).join('、') : (pending ? '檢查中' : '都是最新版'),
       upd.length ? () => { state.page = 'manage'; setUrl(); renderAll(); } : null, upd.length ? '到管理工具更新' : ''),
-    metric('', '今天的工作', total, total ? `${total - fails - warns} 成功${warns ? ` · ${warns} 有略過` : ''}` : '今天還沒有工作'),
+    metric('', '今天的工作', total, total ? `${total - fails - warns - stopped} 成功${warns ? ` · ${warns} 有略過` : ''}${stopped ? ` · ${stopped} 已取消` : ''}` : '今天還沒有工作'),
     metric(fails ? 'danger' : '', '今天失敗', fails, fails ? '看下方「最近的工作」' : '沒有失敗'),
   );
 }

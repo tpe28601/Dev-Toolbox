@@ -806,7 +806,7 @@ function Get-Activity([int]$Limit) {
 
     # Build Runner：state success/failed/stopped，時間為 UTC ISO
     foreach ($h in @(Read-JsonlTail (Join-Path $base 'build-runner\history.jsonl') 30 { param($r) ConvertTo-TimeMs ([string]$r.endedAt) } $today)) {
-        $st = switch ($h.state) { 'success' { 'ok' } 'stopped' { 'warn' } 'failed' { 'fail' } default { 'warn' } }
+        $st = switch ($h.state) { 'success' { 'ok' } 'stopped' { 'stopped' } 'failed' { 'fail' } default { 'warn' } }
         $title = Cut-Text (@(@($h.workspace, $h.recipe) | Where-Object { $_ }) -join ' · ') 90
         if (-not $title) { $title = '建置' }
         $det = @()
@@ -822,7 +822,7 @@ function Get-Activity([int]$Limit) {
             time = (ConvertTo-TimeMs ([string]$h.endedAt)); status = $st }
     }
 
-    # Git Ref Manager：job 歷史，state Done/Failed（Running 不會落盤），時間為本地 'yyyy-MM-dd HH:mm:ss'
+    # Git Ref Manager：job 歷史，state Done/Failed/Cancelled（Running 不會落盤），時間為本地 'yyyy-MM-dd HH:mm:ss'
     foreach ($h in @(Read-JsonlTail (Join-Path $base 'git-ref-manager\history.jsonl') 30 {
         param($r) if ($r.kind -eq 'sync-preview') { -1 } else { ConvertTo-TimeMs ([string]$r.endedAt) }   # 預覽不是實際工作，不進時間軸
     } $today)) {
@@ -859,7 +859,7 @@ function Get-Activity([int]$Limit) {
         if ($nFail -gt 0) { $det += "失敗 $nFail 個" }
         if ($h.error) { $det += Cut-Text ([string]$h.error) 100 }
         $st = 'ok'
-        if ($h.state -eq 'Failed' -or $nFail -gt 0) { $st = 'fail' } elseif ($sk -gt 0) { $st = 'warn' }
+        if ($h.state -eq 'Failed' -or $nFail -gt 0) { $st = 'fail' } elseif ($h.state -eq 'Cancelled') { $st = 'stopped' } elseif ($sk -gt 0) { $st = 'warn' }
         $items += [pscustomobject]@{ tool = 'git-ref-manager'; title = (Cut-Text $title 90); detail = ($det -join '，')
             time = (ConvertTo-TimeMs ([string]$h.endedAt)); status = $st }
     }
@@ -895,7 +895,7 @@ function Get-Activity([int]$Limit) {
     }
     $mine = @($items | Where-Object { $_.time -ge $today })
     $view = [pscustomobject]@{ ok = $true; result = @($items | Select-Object -First $Limit); tools = @($tools)
-        today = [pscustomobject]@{ total = $mine.Count; warn = @($mine | Where-Object status -EQ 'warn').Count; fail = @($mine | Where-Object status -EQ 'fail').Count } }
+        today = [pscustomobject]@{ total = $mine.Count; warn = @($mine | Where-Object status -EQ 'warn').Count; fail = @($mine | Where-Object status -EQ 'fail').Count; stopped = @($mine | Where-Object status -EQ 'stopped').Count } }
     $script:ActivityCache = @{ Stamp = $stamp; View = $view }
     return $view
 }
