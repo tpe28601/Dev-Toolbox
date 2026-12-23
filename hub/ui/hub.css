@@ -656,3 +656,6 @@ button.hub-act-tool { cursor: pointer; }
   .hub-notes { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); gap: 12px; height: min(600px, calc(100dvh - 220px)); }
   .hub-notes__list { flex-direction: row; padding: 2px 2px 6px; scrollbar-gutter: auto; }
 }
+
+/* 連不上 Hub 的提示（每一頁上方） */
+.hub-offline { flex: none; margin: var(--tb-space-3) var(--tb-space-3) 0; }

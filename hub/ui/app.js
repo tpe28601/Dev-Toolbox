@@ -563,6 +563,7 @@ function fmtUptime(sec) {
 // 摘要列：uptime 以最後一次 /api/health 的值加上本機經過時間推算，每秒更新
 function renderDashSummary() {
   if (state.hubClosed) return;
+  if (state.failCount > 1) { els.dashSummary.textContent = '連不上 Hub，以下是中斷前的資料'; return; }
   if (!state.loaded) { els.dashSummary.textContent = '讀取中…'; return; }
   const tools = visibleTools().filter((t) => !t.url);
   const run = tools.filter((t) => t.running).length;
@@ -887,6 +888,10 @@ function openPage(page) {
 }
 
 // ---------- Hub 與工具操作 ----------
+// 連不上 Hub：每一頁上方都顯示提示，畫面留著最後一次的資料；輪詢會繼續，連上就自動消失
+function showOffline(on) {
+  $('offlineBar').classList.toggle('tb-hidden', !on);
+}
 async function refresh() {
   if (state.hubClosed || $('libraryDialog').open) return;
   try {
@@ -906,15 +911,13 @@ async function refresh() {
       state.activity = act.status === 'fulfilled' ? act.value : null;
     }
     state.failCount = 0;
+    showOffline(false);
     renderAll();
   } catch (err) {
     if (state.hubClosed) return;
     state.failCount += 1;
     if (state.failCount === 1) { setTimeout(refresh, 800); return; }  // 先安靜重試一次
-    if (state.page !== 'tool') return;
-    els.phStart.classList.add('tb-hidden');
-    els.phMeta.innerHTML = '';
-    renderPlaceholder('Hub 後端連線失敗', '', 'triangle-alert', `${err.message}（Hub 可能已關閉，請重新執行 Open-Web.bat）`);
+    showOffline(true);
   }
 }
 
@@ -956,6 +959,7 @@ async function shutdownHub() {
     return;
   }
   state.hubClosed = true;
+  showOffline(false);
   clearInterval(state.pollTimer);
   clearInterval(state.uptimeTimer);
   state.tools = [];
