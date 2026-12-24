@@ -662,6 +662,15 @@ button.hub-act-tool { cursor: pointer; }
 .hub-notice > div { flex: 1; min-width: 0; }
 .hub-offline { flex: none; margin: var(--tb-space-1) var(--tb-space-1) var(--tb-space-2); }
 
+/* 安裝與更新的進度（每一頁上方） */
+.hub-install-strip { flex: none; align-items: center; margin: var(--tb-space-1) var(--tb-space-1) var(--tb-space-2); }
+.hub-install-strip__text { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; flex: 1 1 auto; min-width: 0; font-variant-numeric: tabular-nums; }
+.hub-install-strip .tb-progress { flex: 0 1 220px; min-width: 60px; }
+.hub-install-strip .tb-btn { flex: none; }
+@media (max-width: 640px) { .hub-install-strip .tb-progress { display: none; } }
+.hub-library-group__head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.hub-update-all { display: flex; margin-top: var(--tb-space-3); }
+
 /* 工具啟動記錄 */
 .hub-log { height: min(420px, calc(100dvh - 260px)); margin: var(--tb-space-3) 0 0; padding: 12px 14px; overflow: auto; border-radius: var(--tb-radius); background: var(--tb-surface-2); color: var(--tb-text); font: 12px/1.55 var(--tb-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
 

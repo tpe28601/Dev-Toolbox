@@ -1546,6 +1546,7 @@ function Get-CleanupJobView {
 # ---------------- 安裝／更新／切換版本（背景執行，Hub 照常回應；一次只跑一個） ----------------
 # 步驟都在 Tool-Install.ps1，由背景 runspace 執行；要碰執行中工具清單的部分由主迴圈的 Step-UpdateJob 代做。
 # 不靠頁面輪詢往下走，關掉視窗也會裝完。stage：download → verify → install → done。
+# 開始替換檔案（Link.locked）之前都可以取消：Stop-UpdateWork 設 Link.cancel，State 變成 canceled。
 $script:UpdateJob = $null
 
 function Get-ErrorMessage($err) {
@@ -1555,7 +1556,7 @@ function Get-ErrorMessage($err) {
 }
 
 function Start-UpdateJob($Tool, $Offer, [string]$Kind, [bool]$Restart, [switch]$SkipBusy, $Confirmed) {
-    $link = [hashtable]::Synchronized(@{ stage = $(if ($Offer.stored) { 'install' } else { 'download' }); received = 0L; total = [long]$Offer.size; ask = $null; answer = $null; skipBusy = [bool]$SkipBusy; skipped = '' })
+    $link = [hashtable]::Synchronized(@{ stage = $(if ($Offer.stored) { 'install' } else { 'download' }); received = 0L; total = [long]$Offer.size; ask = $null; answer = $null; skipBusy = [bool]$SkipBusy; skipped = ''; cancel = $false; locked = $false; abort = $null })
     $path = Join-Path ([IO.Path]::GetTempPath()) ('dev-toolbox-dl-' + [guid]::NewGuid().ToString('N') + '.zip')
     $ps = [PowerShell]::Create()
     [void]$ps.AddScript({
@@ -1584,7 +1585,8 @@ function Get-ToolBusyReason([string]$Id, $Confirmed) {
 }
 
 # ---------------- 全部更新：依序一個一個裝，不靠頁面往下走 ----------------
-# 每列 state：wait → check（重查工作狀態）→ run → done｜skip｜fail；note 是跳過或失敗的原因
+# 每列 state：wait → check（重查工作狀態）→ run → done｜skip｜fail｜cancel；note 是跳過或失敗的原因。
+# 還沒安裝的官方工具也用同一份清單（一次安裝多個）
 $script:UpdateQueue = $null
 
 function Test-UpdateQueueRunning { return [bool]($script:UpdateQueue -and $script:UpdateQueue.Index -lt $script:UpdateQueue.Rows.Count) }
@@ -1594,15 +1596,15 @@ function Start-UpdateQueue($Items) {
     foreach ($item in @($Items)) {
         $t = Get-UpdatableTool ([string]$item.id)
         $offer = $script:ToolUpdateOffers[$t.Id]
-        if ($t.Id -ceq 'dev-toolbox' -or -not $t.Installed -or @($rows.id) -ccontains $t.Id) { throw @{ code = 'BAD_ARGS'; message = '更新清單不正確' } }
+        if ($t.Id -ceq 'dev-toolbox' -or @($rows.id) -ccontains $t.Id) { throw @{ code = 'BAD_ARGS'; message = '更新清單不正確' } }
         if (-not $offer -or $offer.current -cne $t.Version -or $offer.offer.version -cne [string]$item.version -or $offer.expires -lt (Get-Date)) {
             throw @{ code = 'UPDATE_EXPIRED'; message = "請重新檢查更新後再安裝（$($t.Name)）。" }
         }
-        $rows += [pscustomobject]@{ id = $t.Id; name = [string]$t.Name; from = [string]$t.Version; version = [string]$offer.offer.version; state = 'wait'; note = ''; Offer = $offer.offer }
+        $rows += [pscustomobject]@{ id = $t.Id; name = [string]$t.Name; from = [string]$t.Version; version = [string]$offer.offer.version; state = 'wait'; note = ''; Offer = $offer.offer; Kind = $(if ($t.Source -eq 'catalog') { 'catalog' } else { 'tool' }) }
     }
-    if (-not $rows.Count) { throw @{ code = 'BAD_ARGS'; message = '沒有要更新的工具' } }
+    if (-not $rows.Count) { throw @{ code = 'BAD_ARGS'; message = '沒有要安裝或更新的工具' } }
     foreach ($r in $rows) { $script:ToolUpdateOffers.Remove($r.id) }
-    $script:UpdateQueue = @{ Id = [guid]::NewGuid().ToString('N').Substring(0, 12); Rows = $rows; Index = 0; Ask = $null }
+    $script:UpdateQueue = @{ Id = [guid]::NewGuid().ToString('N').Substring(0, 12); Rows = $rows; Index = 0; Ask = $null; Cancel = $false }
 }
 
 # 主迴圈每一輪呼叫一次
@@ -1610,6 +1612,7 @@ function Step-UpdateQueue {
     if (-not (Test-UpdateQueueRunning)) { return }
     $q = $script:UpdateQueue
     $row = $q.Rows[$q.Index]
+    if ($q.Cancel -and $row.state -in 'wait', 'check') { $row.state = 'cancel'; $q.Index++; return }
     try {
         switch ($row.state) {
             'wait' {
@@ -1619,19 +1622,20 @@ function Step-UpdateQueue {
             'check' {
                 if (-not (Test-JobsFresh $q.Ask)) { return }
                 $t = Get-UpdatableTool $row.id
-                $running = Get-ToolStatus $t
+                $running = if ($row.Kind -eq 'tool') { Get-ToolStatus $t }
                 $why = if ([string]$t.Version -cne $row.from) { '版本已經變了，請重新檢查更新' }
                     elseif ($script:ToolStarting.ContainsKey($row.id)) { '工具正在啟動' }
                     elseif ($running -and -not $running.managed) { '在 Hub 外啟動，請先關閉' }
                     elseif ($running) { Get-ToolBusyReason $row.id }
                 if ($why) { $row.state = 'skip'; $row.note = $why; $q.Index++; return }
                 $row.state = 'run'
-                Start-UpdateJob $t $row.Offer 'tool' ([bool]$running) -SkipBusy
+                Start-UpdateJob $t $row.Offer $row.Kind ([bool]$running) -SkipBusy
             }
             'run' {
                 if (Test-UpdateRunning) { return }
                 $j = $script:UpdateJob
                 if ($j.State -eq 'done') { $row.state = 'done' }
+                elseif ($j.State -eq 'canceled') { $row.state = 'cancel' }
                 elseif ($j.Link.skipped) { $row.state = 'skip'; $row.note = [string]$j.Link.skipped }
                 else { $row.state = 'fail'; $row.note = $j.Error }
                 $q.Index++
@@ -1643,7 +1647,7 @@ function Step-UpdateQueue {
 function Get-UpdateQueueView {
     $q = $script:UpdateQueue
     if (-not $q) { return $null }
-    return [pscustomobject]@{ id = $q.Id; running = (Test-UpdateQueueRunning); rows = @($q.Rows | Select-Object id, name, from, version, state, note) }
+    return [pscustomobject]@{ id = $q.Id; running = (Test-UpdateQueueRunning); cancelling = ((Test-UpdateQueueRunning) -and $q.Cancel); rows = @($q.Rows | Select-Object id, name, from, version, state, note) }
 }
 
 function Test-UpdateRunning { return [bool]($script:UpdateJob -and $script:UpdateJob.State -eq 'running') }
@@ -1660,7 +1664,7 @@ function Assert-ToolNotSwitching([string]$Id) {
 function Assert-ToolIdle([string]$Id) {
     if ((Test-UpdateRunning) -and $script:UpdateJob.Tool.Id -ceq $Id) { throw @{ code = 'UPDATE_BUSY'; message = '這個工具正在下載或安裝，請等它完成。' } }
     if ((Test-UpdateQueueRunning) -and @($script:UpdateQueue.Rows | Where-Object { $_.id -ceq $Id -and $_.state -in 'wait', 'check', 'run' }).Count) {
-        throw @{ code = 'UPDATE_BUSY'; message = '這個工具排在「全部更新」裡，請等更新完成。' }
+        throw @{ code = 'UPDATE_BUSY'; message = '這個工具排在安裝或更新清單裡，請等它完成。' }
     }
     if ($script:ToolStarting.ContainsKey($Id)) { throw @{ code = 'ALREADY_STARTING'; message = '這個工具正在啟動，請等它完成。' } }
 }
@@ -1679,6 +1683,10 @@ function Step-UpdateJob {
         $answer = @{ value = $null; error = '' }
         try {
             switch ($j.Link.ask) {
+                'commit' {
+                    if ($j.Link.cancel) { throw '已取消。' }
+                    $j.Link.locked = $true
+                }
                 'status' {
                     if ($script:ToolStarting.ContainsKey($id)) { return }   # 下載期間按了啟動：等它啟動完（最多 30 秒）再看
                     $answer.value = Get-ToolStatus $j.Tool
@@ -1715,7 +1723,9 @@ function Step-UpdateJob {
         $j.Result = @($out) | Select-Object -Last 1
         $j.State = 'done'; $j.Link.stage = 'done'
     } catch {
-        $j.Error = Get-ErrorMessage $_; $j.State = 'failed'
+        # 取消的要求只在替換檔案之前有效，所以沒有鎖定就停下來的都是取消造成的
+        if ($j.Link.cancel -and -not $j.Link.locked) { $j.State = 'canceled' }
+        else { $j.Error = Get-ErrorMessage $_; $j.State = 'failed' }
     } finally { $j.PS.Dispose(); $j.EndedAt = Get-Date }
 }
 
@@ -1724,7 +1734,23 @@ function Get-UpdateJobView {
     if (-not $j) { return $null }
     if ($j.State -ne 'running') { $j.Seen = $true }
     return [pscustomobject]@{ id = $j.Id; toolId = [string]$j.Tool.Id; name = [string]$j.Tool.Name; kind = $j.Kind; state = $j.State; stage = [string]$j.Link.stage
-        received = [long]$j.Link.received; total = [long]$j.Link.total; result = $j.Result; error = $j.Error }
+        received = [long]$j.Link.received; total = [long]$j.Link.total; result = $j.Result; error = $j.Error
+        canCancel = ($j.State -eq 'running' -and -not $j.Link.locked -and -not $j.Link.cancel); cancelling = ($j.State -eq 'running' -and [bool]$j.Link.cancel) }
+}
+
+# 取消進行中的安裝或更新清單。已經開始替換檔案的那一個會做完，清單裡後面的不再安裝
+function Stop-UpdateWork([string]$WorkId) {
+    $q = $script:UpdateQueue; $j = $script:UpdateJob
+    $inQueue = (Test-UpdateQueueRunning) -and $q.Id -ceq $WorkId
+    if (-not $inQueue -and -not ((Test-UpdateRunning) -and $j.Id -ceq $WorkId -and -not (Test-UpdateQueueRunning))) {
+        throw @{ code = 'NOT_RUNNING'; message = '這個安裝已經結束。' }
+    }
+    if (-not $inQueue -and $j.Link.locked) { throw @{ code = 'CANNOT_CANCEL'; message = '正在替換檔案，這一步不能取消，請等它完成。' } }
+    if ($inQueue) { $q.Cancel = $true }
+    if ((Test-UpdateRunning) -and -not $j.Link.locked) {
+        $j.Link.cancel = $true
+        try { if ($j.Link.abort) { $j.Link.abort.Cancel() } } catch { }   # 下載已經結束
+    }
 }
 
 # ---------------- 延後回應 ----------------
@@ -1794,7 +1820,7 @@ function Route-Request($req, $ctx) {
                     ok = $true; id = [string]$script:HubManifest.id; version = [string]$script:HubManifest.version
                     pid = $PID; port = $Port; uptimeSec = [int]((Get-Date) - $script:StartedAt).TotalSeconds
                     # 介面用來判斷伺服器是不是新程式（介面檔更新後、伺服器沒重開時提示）
-                    features = @('cleanup', 'hub-update-status', 'update-progress', 'kit-demo', 'keep-tools', 'show-kit', 'app-window', 'auto-start', 'release-notes', 'tool-versions', 'notify', 'tool-log', 'jobs-refresh', 'update-all')
+                    features = @('cleanup', 'hub-update-status', 'update-progress', 'kit-demo', 'keep-tools', 'show-kit', 'app-window', 'auto-start', 'release-notes', 'tool-versions', 'notify', 'tool-log', 'jobs-refresh', 'update-all', 'install-cancel')
                     uiKit = Get-UiKitVersion (Join-Path $script:KitDir 'ui-kit.css')
                     runFrom = $script:HubRunFrom
                     updateStorage = if ($script:ToolUpdateStore -eq $script:HubLibraryStore) { 'local' } else { 'portable' }
@@ -2174,6 +2200,11 @@ function Route-Request($req, $ctx) {
             $confirmed = @{ jobs = @($b.jobs | Where-Object { $_ } | ForEach-Object { [string]$_ }); unknown = ($b.jobsUnknown -is [bool] -and $b.jobsUnknown); pid = $(if ($kind -eq 'tool' -and $running) { [int]$running.pid } else { 0 }) }
             Start-UpdateJob $t $checked.offer $kind $restart -Confirmed $confirmed
             Send-JsonRaw $ctx ([pscustomobject]@{ ok = $true; job = (Get-UpdateJobView) })
+            return
+        }
+        '/api/tools/update/cancel' {
+            Stop-UpdateWork ([string](Read-JsonBody $req).work)
+            Send-JsonRaw $ctx ([pscustomobject]@{ ok = $true; job = (Get-UpdateJobView); queue = (Get-UpdateQueueView) })
             return
         }
         '/api/tools/update/all' {

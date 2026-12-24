@@ -46,7 +46,8 @@ Dev-Toolbox Hub：本機工具主控台（只綁 127.0.0.1）。
 - `POST /api/tools/jobs/refresh`（馬上重查所有工具的工作，查完才回應；停止、更新、關閉 Hub 前用）
 - `POST /api/tools/start`、`POST /api/tools/stop`（需 `X-Toolbox-Request: 1` + JSON）
 - `POST /api/tools/update/check`（`id`；`list: true` 回傳各版的更新說明與能不能安裝）、`POST /api/tools/update/pick`（`id`、`version`，選定一個版本）、`POST /api/tools/update/apply`（`id`、`version`、`restart`；安裝選定的版本時帶 `pick: true`；工具執行中時，`jobs` 是使用者確認可以中斷的工作 id，`jobsUnknown: true` 表示確認時就查不到狀態。停止前重查到其他工作時不更新）
-- `POST /api/tools/update/all`（`items: [{ id, version }]`，依序更新多個工具）、`GET /api/tools/update/progress`（`job` 是目前的安裝，`queue` 是全部更新的各列狀態）
+- `POST /api/tools/update/all`（`items: [{ id, version }]`，依序安裝或更新多個工具）、`GET /api/tools/update/progress`（`job` 是目前的安裝，`canCancel` 表示還能不能取消；`queue` 是清單的各列狀態）
+- `POST /api/tools/update/cancel`（`work` 是 `job.id` 或 `queue.id`）：取消安裝。開始替換檔案後回 `CANNOT_CANCEL`；清單則是把目前這一個做完，後面的不再安裝
 - `POST /api/tools/library`（安裝清單的匯入、連結及顯示設定）、`POST /api/tools/folder`（選取本機資料夾）
 - `POST /api/settings`、`POST /api/python/check`、`POST /api/shutdown`
 - `POST /api/cleanup/preview`、`POST /api/cleanup/execute`（`confirm`、`permanent`、`items: [{ id, version }]`）、`GET /api/cleanup/status`（背景執行，回傳進度與結果）
@@ -57,7 +58,9 @@ Dev-Toolbox Hub：本機工具主控台（只綁 127.0.0.1）。
 
 開啟工具頁會自動檢查該工具的公開 Releases，支援 Agents Cfg Manager、Build Runner、Git Ref Manager、Key Manager、HLK Viewer 和 Script Editor。有相容的正式版才會顯示「下載更新」。確認後才會下載。若工具由 Hub 啟動，Hub 會在套件驗證完成後停止工具、切換版本並重啟。新版啟動檢查失敗時會切回原本版本。在 Hub 外啟動的 Web 服務須先手動關閉。
 
-「管理工具」的「全部更新」列出有新版的工具，選好後由 Hub 在背景一個一個安裝，關掉視窗也會做完。每個工具停止前都會重查一次工作狀態：有工作在進行、查不到狀態或在 Hub 外啟動的工具會跳過；某個工具失敗時改回原本的版本，再繼續下一個。Hub 自己的更新不包含在內。
+「管理工具」的「全部更新」列出有新版的工具，選好後由 Hub 在背景一個一個安裝，關掉視窗也會做完。每個工具停止前都會重查一次工作狀態：有工作在進行、查不到狀態或在 Hub 外啟動的工具會跳過；某個工具失敗時改回原本的版本，再繼續下一個。Hub 自己的更新不包含在內。「安裝多個」用同一份清單安裝還沒裝過的官方工具。
+
+安裝和更新的進度顯示在每一頁上方，期間 Hub 照常能用。開始停止工具、替換檔案之前都可以取消，暫存檔會清掉，原本的版本不變。
 
 Hub 和 `Run-Hub.bat` 使用原啟動資料夾底下的 `updates\`。由 Hub 管理的工具共用此位置；獨立工具使用自己的 `updates\`。搬移或複製整個資料夾即可帶走目前的程式版本，複製後兩份會各自更新。
 

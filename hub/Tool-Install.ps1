@@ -12,6 +12,10 @@ function Invoke-HubMain([string]$Name) {
     return $answer.value
 }
 
+# 開始停止工具、替換檔案之前呼叫：已經按了取消就擲例外；通過之後就不能再取消。
+# 由主迴圈決定，和取消的要求不會同時成立
+function Enter-InstallSwitch { [void](Invoke-HubMain 'commit') }
+
 function Invoke-ToolHttp([string]$Url, [string]$Method, [int]$TimeoutMs) {
     # 對工具打 HTTP（health／shutdown）。失敗回 $null，不擲例外。
     try {
@@ -53,7 +57,7 @@ function Invoke-HubUpdate($Tool, $Offer) {
     $state = @{ process = $null; url = $null }
     $runFile = Join-Path $DataDir 'hub.json'
     $runBefore = try { [IO.File]::ReadAllText($runFile) } catch { $null }
-    $result = Install-ToolRelease $ToolUpdateStore $Tool $Offer {} {
+    $result = Install-ToolRelease $ToolUpdateStore $Tool $Offer { Enter-InstallSwitch } {
         $dir = Resolve-ToolUpdateDir $ToolUpdateStore $Tool.Id $Tool.Version $Tool.Dir
         $entry = Join-Path $dir 'hub\Hub-Web.ps1'
         $log = Join-Path $DataDir ('jobs\hub-update-' + [guid]::NewGuid().ToString('N'))
@@ -87,7 +91,7 @@ function Invoke-HubUpdate($Tool, $Offer) {
 function Install-CatalogTool($Tool, $Offer) {
     $holdStore = Join-Path $ToolUpdateStore $Tool.Id
     $hold = if ($Offer.hold) { [string]$Offer.version } else { '' }
-    return (Install-ToolRelease $ToolUpdateStore $Tool $Offer {} { Set-HeldToolVersion $holdStore $hold } { Set-HeldToolVersion $holdStore '' } -SharePython -AnyVersion:([bool]$Offer.pick))
+    return (Install-ToolRelease $ToolUpdateStore $Tool $Offer { Enter-InstallSwitch } { Set-HeldToolVersion $holdStore $hold } { Set-HeldToolVersion $holdStore '' } -SharePython -AnyVersion:([bool]$Offer.pick))
 }
 
 function Invoke-ToolUpdate($Tool, $Offer, [bool]$RestartConfirmed) {
@@ -100,6 +104,7 @@ function Invoke-ToolUpdate($Tool, $Offer, [bool]$RestartConfirmed) {
     $holdStore = Join-Path $store $id
     $holdBefore = Read-HeldToolVersion $holdStore
     $before = {
+        Enter-InstallSwitch
         if ($running) {
             # 下載期間可能又開始了工作，停止前再確認一次。全部更新有工作就跳過；單獨更新只放行確認視窗列過的工作
             $busy = Invoke-HubMain 'busy'
@@ -183,6 +188,7 @@ function Invoke-UpdateWork($Tool, $Offer, [string]$Kind, [bool]$Restart, [string
                 throw "下載失敗：$($ex.Message)"
             }
             $Offer | Add-Member -NotePropertyName preparedZip -NotePropertyValue $ZipPath -Force
+            $Offer | Add-Member -NotePropertyName progress -NotePropertyValue $Link -Force   # 解壓中也看有沒有取消
         }
         $Link.stage = 'install'
         switch ($Kind) {

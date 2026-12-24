@@ -383,6 +383,11 @@ function Get-ToolReleaseFile($Offer, [string]$Path, [int]$TimeoutMs = 120000, $P
     $client = [Net.Http.HttpClient]::new()
     $timeout = [Threading.CancellationTokenSource]::new($TimeoutMs)
     try {
+        # Hub 取消安裝時先設 cancel 再呼叫 abort.Cancel()；這裡先放 abort 再看 cancel，兩邊不會錯過
+        if ($Progress) {
+            $Progress.abort = $timeout
+            if ($Progress.cancel) { throw '已取消。' }
+        }
         $response = $client.GetAsync($Offer.url, [Net.Http.HttpCompletionOption]::ResponseHeadersRead, $timeout.Token).GetAwaiter().GetResult()
         try {
             [void]$response.EnsureSuccessStatusCode()
@@ -392,7 +397,15 @@ function Get-ToolReleaseFile($Offer, [string]$Path, [int]$TimeoutMs = 120000, $P
             try {
                 $buffer = [byte[]]::new(65536)
                 $total = 0L
-                while (($count = $inputStream.ReadAsync($buffer, 0, $buffer.Length, $timeout.Token).GetAwaiter().GetResult()) -gt 0) {
+                while ($true) {
+                    # .NET Framework 的 ReadAsync 等資料時不理會取消和逾時，所以每 0.2 秒自己看一次；跳出後 Dispose 會中斷連線
+                    $read = $inputStream.ReadAsync($buffer, 0, $buffer.Length, $timeout.Token)
+                    while (-not $read.IsCompleted) {
+                        if ($timeout.IsCancellationRequested) { throw '下載已取消或逾時。' }
+                        [void]([IAsyncResult]$read).AsyncWaitHandle.WaitOne(200)
+                    }
+                    $count = $read.GetAwaiter().GetResult()
+                    if ($count -le 0) { break }
                     $total += $count
                     if ($total -gt $Offer.size) { throw '下載檔案大小與 Release 不符。' }
                     $outputStream.Write($buffer, 0, $count)
@@ -413,7 +426,7 @@ function Resolve-ToolPackagePath([string]$Root, [string]$RelativePath) {
     return (Join-Path $Root $relative)
 }
 
-function Expand-ToolRelease([string]$Zip, [string]$Destination, [string]$Id, [string]$Version) {
+function Expand-ToolRelease([string]$Zip, [string]$Destination, [string]$Id, [string]$Version, $Progress = $null) {
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     [void][IO.Directory]::CreateDirectory($Destination)
     $archive = [IO.Compression.ZipFile]::OpenRead($Zip)
@@ -421,6 +434,7 @@ function Expand-ToolRelease([string]$Zip, [string]$Destination, [string]$Id, [st
         $total = 0L
         if ($archive.Entries.Count -gt 10000) { throw '更新套件包含過多檔案。' }
         foreach ($entry in $archive.Entries) {
+            if ($Progress -and $Progress.cancel) { throw '已取消。' }
             $path = Resolve-ToolPackagePath $Destination $entry.FullName
             if (($entry.ExternalAttributes -shr 16 -band 0xF000) -eq 0xA000) { throw '更新套件包含符號連結。' }
             $total += $entry.Length
@@ -525,7 +539,7 @@ function Install-ToolRelease([string]$Store, $Tool, $Offer, [scriptblock]$Before
         if ((Get-Item -LiteralPath $zip).Length -ne $Offer.size -or (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $Offer.sha256) {
             throw '下載檔案大小或 SHA-256 與 Release 不符。'
         }
-        Expand-ToolRelease $zip $payload $Tool.Id $Offer.version
+        Expand-ToolRelease $zip $payload $Tool.Id $Offer.version $Offer.progress
         if (Test-Path -LiteralPath (Join-Path $payload '.hub-python')) { throw '套件包含保留的 Python 設定檔。' }
         $bundledPython = Join-Path $payload 'runtime\python\python.exe'
         if ($Offer.variant -eq 'lite') {

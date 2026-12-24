@@ -158,7 +158,7 @@ function mdRender(target, md) {
 }
 
 function confirmDialog(title, text, options = {}) {
-  if (!els.confirmBackdrop.classList.contains('tb-hidden') || $('installProgress').open) return Promise.resolve(false);
+  if (!els.confirmBackdrop.classList.contains('tb-hidden') || installProgress.open) return Promise.resolve(false);
   return new Promise((resolve) => {
     const opener = document.activeElement; // 關閉後把焦點還回去
     // 標題圖示依情境上色：warn（停止、關閉）／danger（刪除、重設）／info（安裝等一般確認）
@@ -232,7 +232,8 @@ function toolIconHtml(t, opts = {}) {
 }
 
 function toolState(t) {
-  if (state.busy[t.id]) return 'busy';
+  // 更新的下載期間工具還在執行，照常可以用；開始替換檔案才算處理中
+  if (state.busy[t.id] && !(state.busy[t.id] === 'update' && t.running && !installLocked(t.id))) return 'busy';
   if (!t.installed) return 'missing';
   if (t.running) return 'running';
   return 'stopped';
@@ -273,7 +274,7 @@ function stateLabel(t) {
 }
 
 function busyLabel(action) {
-  return { start: '啟動中…', stop: '停止中…', update: '下載並安裝中…' }[action];
+  return { start: '啟動中…', stop: '停止中…', update: '下載並安裝中…', install: '安裝中…' }[action];
 }
 
 // ---------- 工具 iframe（keep-alive） ----------
@@ -542,7 +543,7 @@ function renderTool() {
   els.btnStart.disabled = !canStart;
   els.btnStart.classList.toggle('is-busy', busy === 'start');
   els.btnStop.classList.toggle('tb-hidden', !(s === 'running' || busy === 'stop'));
-  els.btnStop.disabled = s !== 'running';
+  els.btnStop.disabled = s !== 'running' || Boolean(busy);
   els.btnStop.classList.toggle('is-busy', busy === 'stop');
   els.btnReload.classList.toggle('tb-hidden', s !== 'running');
   els.btnPopout.classList.toggle('tb-hidden', s !== 'running');
@@ -683,7 +684,7 @@ function renderDash() {
   if (hubCheck && !hubCheck.pending) hubChecked = true;
   const checks = [updateOffer(hub)?.version, hubChecked, updateErrors()];
   const elapsed = visibleTools().flatMap((t) => toolJobs(t).map(jobElapsed));
-  const fp = JSON.stringify([state.tools, state.busy, state.activity, state.activityError, offers, checks, elapsed]);
+  const fp = JSON.stringify([state.tools, state.busy, state.activity, state.activityError, offers, checks, elapsed, installNow && installLocked(installNow.toolId)]);
   if (fp === state.dashFp) return;
   state.dashFp = fp;
   renderMetrics();
@@ -1262,7 +1263,74 @@ function packageDetails(update) {
 // 安裝／更新進度：下載有百分比與已下載大小；驗證、安裝階段用不定進度條。
 const INSTALL_STAGES = { download: '下載中', verify: '驗證檔案中', install: '安裝中（解壓並切換版本）', done: '完成' };
 function fmtMB(n) { return (Number(n || 0) / 1048576).toFixed(1); }
+// 工具的安裝與更新顯示在每一頁上方的長條，Hub 照常能用；只有更新 Hub 自己用視窗（之後會換成新的頁面）
+let installNow = null;   // 進行中的工作（Hub 回傳的 job）
+let installName = '';
+function installLocked(id) { return Boolean(installNow && installNow.toolId === id && installNow.state === 'running' && !installNow.canCancel && !installNow.cancelling); }
+// 一次只裝一個：已經有安裝在進行時先說明，不要等使用者確認完才失敗
+function installBusy() {
+  const running = updateQueue && updateQueue.running;
+  if (!installName && !running) return false;
+  toast('info', `正在安裝${running ? '清單裡的工具' : `「${installName}」`}，請等它完成或先取消。`);
+  return true;
+}
+function installStep(job) {
+  if (job && job.cancelling) return ['取消中', ''];
+  const stage = job ? job.stage : 'download';
+  if (stage === 'download' && job && job.total > 0) {
+    const pct = Math.min(100, Math.floor(job.received * 100 / job.total));
+    return ['下載中', `${pct}% · ${fmtMB(job.received)} / ${fmtMB(job.total)} MB`, pct];
+  }
+  if (stage === 'install') return job.canCancel ? ['解壓中', ''] : ['安裝中', '正在替換檔案，這一步不能取消，請不要關閉 Hub。'];
+  return [INSTALL_STAGES[stage] || '處理中', ''];
+}
+// 長條：單一安裝，或「全部更新」「安裝多個」的整份清單
+function renderInstallBar() {
+  const q = updateQueue && updateQueue.running ? updateQueue : null;
+  $('installBar').classList.toggle('tb-hidden', !q && !installName);
+  if (!q && !installName) return;
+  let title = installName, [step, detail, pct] = installStep(installNow);
+  if (q) {
+    const at = q.rows.findIndex((r) => ['wait', 'check', 'run'].includes(r.state));
+    const row = q.rows[Math.max(0, at)];
+    title = `${row.name}（${Math.max(0, at) + 1} / ${q.rows.length}）`;
+    if (row.state !== 'run' || !installNow || installNow.toolId !== row.id) [step, detail, pct] = ['準備中', ''];
+    if (q.cancelling) [step, detail, pct] = [installNow && installLocked(row.id) ? '裝完這一個就停止' : '取消中', ''];
+  }
+  $('installBarName').textContent = title;
+  $('installBarStep').textContent = [step, detail].filter(Boolean).join(' · ');
+  const wrap = $('installBarFill').parentElement;
+  wrap.classList.toggle('tb-progress--indeterminate', pct === undefined);
+  $('installBarFill').style.width = pct === undefined ? '' : pct + '%';
+  if (pct === undefined) wrap.removeAttribute('aria-valuenow'); else wrap.setAttribute('aria-valuenow', String(pct));
+  $('installBarList').classList.toggle('tb-hidden', !q);
+  const cancel = $('installBarCancel');
+  cancel.classList.toggle('tb-hidden', !hasFeature('install-cancel'));
+  cancel.disabled = q ? Boolean(q.cancelling) : !(installNow && installNow.canCancel);
+  cancel.title = cancel.disabled && !(q || installNow || {}).cancelling ? '正在替換檔案，這一步不能取消' : '';
+}
+async function cancelInstall() {
+  const work = updateQueue && updateQueue.running ? updateQueue.id : installNow && installNow.id;
+  if (!work) return;
+  $('installBarCancel').disabled = $('installCancel').disabled = true;
+  try { await apiPost('/api/tools/update/cancel', { work }); }
+  catch (err) { toast('warn', err.message); }
+}
+$('installBarCancel').addEventListener('click', cancelInstall);
+$('installCancel').addEventListener('click', cancelInstall);
+$('installBarList').addEventListener('click', () => openUpdateAll());
+// 失敗或取消後的訊息
+function installFailed(name, verb, err) {
+  if (err.canceled) toast('info', `已取消${verb} ${name}，${verb === '安裝' ? '沒有安裝任何檔案' : '版本沒有變'}。`);
+  else toast('danger', `${name} ${verb}失敗：${err.message}`, 7000);
+}
 function renderInstallProgress(job) {
+  const locked = installNow && !installNow.canCancel;
+  installNow = job;
+  if (job && Boolean(locked) !== !job.canCancel) renderAll();   // 開始替換檔案：工具畫面換成「安裝中」
+  renderInstallBar();
+  if (!installProgress.open) return;
+
   const stage = job ? job.stage : 'download';
   const bar = $('installProgressBar');
   const wrap = bar.parentElement;
@@ -1271,33 +1339,45 @@ function renderInstallProgress(job) {
   wrap.classList.toggle('tb-progress--indeterminate', !known);
   bar.style.width = known ? pct + '%' : '';
   wrap.setAttribute('aria-valuenow', known ? String(pct) : '');
+  $('installCancel').classList.toggle('tb-hidden', !hasFeature('install-cancel'));
+  $('installCancel').disabled = !(job && job.canCancel);
   const status = $('installProgressStatus');
   status.innerHTML = icon('loader');
-  status.append(document.createTextNode(INSTALL_STAGES[stage] || '處理中'));
+  status.append(document.createTextNode(job && job.cancelling ? '取消中' : INSTALL_STAGES[stage] || '處理中'));
   $('installProgressDetail').textContent = known
     ? `${pct}% · ${fmtMB(job.received)} / ${fmtMB(job.total)} MB`
     : stage === 'install' ? '需要幾秒鐘，請不要關閉 Hub。' : '';
 }
 async function downloadAndInstall(name, request) {
-  openInstallProgress(name, null);
+  openInstallProgress(name, null, request.id === 'dev-toolbox');
   try {
     // Let the browser paint the progress dialog before starting the request.
     await new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0)));
     return { result: await followInstall((await apiPost('/api/tools/update/apply', request)).job) };
   } finally {
-    installProgress.close();
+    closeInstallProgress();
   }
 }
-function openInstallProgress(name, job) {
-  $('installProgressTitle').textContent = name;
+function openInstallProgress(name, job, isHub) {
+  installNow = null;
+  if (isHub) {
+    $('installProgressTitle').textContent = name;
+    installProgress.showModal();
+  } else installName = name;
   renderInstallProgress(job);
-  installProgress.showModal();
+}
+function closeInstallProgress() {
+  installNow = null;
+  installName = '';
+  installProgress.close();
+  renderInstallBar();
 }
 // 安裝在 Hub 背景進行，這裡只負責顯示進度；偶爾一次查不到不算失敗
 async function followInstall(job) {
   for (let missed = 0; ;) {
     renderInstallProgress(job);
     if (job.state === 'done') return job.result;
+    if (job.state === 'canceled') throw Object.assign(new Error('已取消'), { canceled: true });
     if (job.state === 'failed') throw new Error(job.error || '安裝失敗。');
     await new Promise((resolve) => setTimeout(resolve, 400));
     let next;
@@ -1315,15 +1395,15 @@ async function resumeInstall() {
   if (!job || job.state !== 'running') return;
   const id = job.toolId, name = job.name || id;
   state.busy[id] = 'update';
-  openInstallProgress(name, job);
+  openInstallProgress(name, job, job.kind === 'hub');
   try {
     const result = await followInstall(job);
     if (job.kind === 'hub') { await openUpdatedHub(result); return; }
     toast('ok', `${name} v${result.version} 已安裝。`);
   } catch (err) {
-    toast('danger', `${name} 安裝失敗：${err.message}`, 7000);
+    installFailed(name, job.kind === 'catalog' ? '安裝' : '更新', err);
   } finally {
-    installProgress.close();
+    closeInstallProgress();
     updateChecks.delete(id);
     delete state.busy[id];
     await refresh();
@@ -1335,6 +1415,7 @@ async function openUpdatedHub(result) {
   $('installProgressTitle').textContent = 'Hub';
   if (!installProgress.open) installProgress.showModal();
   $('installProgressStatus').textContent = '正在重新開啟 Hub…';
+  $('installCancel').classList.add('tb-hidden');
   let base = result.url;
   for (let i = 0; i < 40; i++) {
     await new Promise((resolve) => setTimeout(resolve, 500));
@@ -1430,7 +1511,7 @@ function compareVersions(a, b) {
 
 async function pickVersion(tool, r) {
   const live = state.tools.find((t) => t.id === tool.id);
-  if (!live || state.busy[tool.id]) return;
+  if (!live || state.busy[tool.id] || installBusy()) return;
   const { id, name } = tool;
   const running = live.running;
   if (running && !running.managed) { toast('warn', '請先關閉在 Hub 外啟動的工具，再換版本。', 7000); return; }
@@ -1465,7 +1546,7 @@ async function pickVersion(tool, r) {
     destroyFrame(id);
     toast('ok', `${name} 已${verb === '更新' ? '更新至' : verb === '退回' ? '退回' : '安裝'} v${result.version}。`);
   } catch (err) {
-    toast('danger', `${name} ${verb}失敗：${err.message}`, 7000);
+    installFailed(name, verb, err);
   } finally {
     updateChecks.delete(id);
     releaseLists.delete(id);
@@ -1550,7 +1631,7 @@ function ensureUpdateCheck(tool) {
 }
 
 async function applyUpdate(tool) {
-  if (!tool || askingJobs || state.busy[tool.id] || !els.confirmBackdrop.classList.contains('tb-hidden')) return;
+  if (!tool || askingJobs || state.busy[tool.id] || !els.confirmBackdrop.classList.contains('tb-hidden') || installBusy()) return;
   const { id, name, version } = tool;
   const check = updateChecks.get(id);
   const update = check?.offer;
@@ -1569,7 +1650,7 @@ async function applyUpdate(tool) {
     `${name} v${version} → v${update.version}`,
     packageDetails(update),
     isHub ? hubRestartNote()
-      : running ? `工具會重新啟動。${interruptNote([tool])}` : '',
+      : running ? `下載期間可以照常使用，裝好後工具會重新啟動。${interruptNote([tool])}` : '',
   ].filter(Boolean).join('\n\n');
   const confirmed = !isHub && running ? confirmedJobs(tool) : {};
   if (!await confirmDialog('下載並安裝更新', details, { label: '下載並安裝', icon: 'download', notes: update.notes,
@@ -1585,7 +1666,7 @@ async function applyUpdate(tool) {
     destroyFrame(id);
     toast('ok', `${name} 已更新至 v${result.version}。`);
   } catch (err) {
-    toast('danger', `${name} 更新失敗：${err.message}`, 7000);
+    installFailed(name, '更新', err);
   } finally {
     updateChecks.delete(id);
     delete state.busy[id];
@@ -1608,15 +1689,67 @@ function renderUpdateAllButton() {
 function updateRow(t, version, from) {
   const li = el('li', 'hub-update-list__row');
   const text = el('span', 'hub-update-list__text');
-  text.append(el('strong', '', t.name), el('span', 'tb-muted tb-small', `v${from} → v${version}`));
+  text.append(el('strong', '', t.name), el('span', 'tb-muted tb-small', from ? `v${from} → v${version}` : version ? `v${version}` : ''));
   li.append(text);
   return li;
 }
+// 同一個視窗：全部更新，或一次安裝多個官方工具
+let listInstall = false;
+function setListMode(install) {
+  listInstall = install;
+  $('updateAllTitle').textContent = install ? '安裝多個工具' : '全部更新';
+  $('updateAllPick').classList.toggle('tb-hidden', !install);
+}
+async function openInstallMany() {
+  if (updateQueue && updateQueue.running) { openUpdateAll(); return; }
+  if (askingJobs || updateAllDialog.open || installBusy()) return;
+  const tools = state.tools.filter((t) => t.source === 'catalog' && !state.busy[t.id]);
+  if (!tools.length) return;
+  updateQueue = null;
+  setListMode(true);
+  $('updateAllAll').checked = false;
+  $('updateAllAll').disabled = false;
+  $('updateAllList').replaceChildren(...tools.map((t) => {
+    const li = updateRow(t, '', '');
+    const note = el('span', 'tb-small tb-muted', '檢查中…');
+    li.firstChild.append(note);
+    const box = el('input');
+    box.type = 'checkbox';
+    box.value = t.id;
+    box.disabled = true;
+    const label = el('label', 'tb-check hub-update-list__pick');
+    label.append(box, ...li.childNodes);
+    li.append(label);
+    const check = ensureUpdateCheck(t);
+    Promise.resolve(check.done).then(() => {
+      const offer = check.offer;
+      note.textContent = offer ? [`v${offer.version}`, packageDetails(offer)].filter(Boolean).join(' · ') : check.message || '目前沒有相容的安裝套件。';
+      note.classList.toggle('hub-update-list__warn', !offer);
+      note.classList.toggle('tb-muted', Boolean(offer));
+      box.disabled = !offer;
+      if (!offer) return;
+      box.dataset.version = offer.version;
+      box.checked = $('updateAllAll').checked;
+      if (box.isConnected) syncUpdateAllStart();
+    });
+    return li;
+  }));
+  $('updateAllSub').textContent = '勾選要安裝的工具，Hub 會在背景一個一個安裝。';
+  $('updateAllClose').textContent = '取消';
+  $('updateAllStart').classList.remove('tb-hidden');
+  syncUpdateAllStart();
+  updateAllDialog.showModal();
+}
+$('updateAllAll').addEventListener('change', (ev) => {
+  $('updateAllList').querySelectorAll('input:not(:disabled)').forEach((b) => { b.checked = ev.target.checked; });
+  syncUpdateAllStart();
+});
 async function openUpdateAll() {
   if (updateQueue && updateQueue.running) { renderUpdateQueue(null); updateAllDialog.showModal(); return; }
-  if (askingJobs || updateAllDialog.open) return;
+  if (askingJobs || updateAllDialog.open || installBusy()) return;
   await freshTools();
   updateQueue = null;
+  setListMode(false);
   const tools = updatableTools();
   if (!tools.length) { toast('info', '沒有要更新的工具。'); return; }
   $('updateAllList').replaceChildren(...tools.map((t) => {
@@ -1648,9 +1781,9 @@ function pickedUpdates() { return [...$('updateAllList').querySelectorAll('input
 function syncUpdateAllStart() {
   const n = pickedUpdates().length;
   $('updateAllStart').disabled = !n;
-  $('updateAllStart').textContent = n ? `更新 ${n} 個工具` : '開始更新';
+  $('updateAllStart').textContent = listInstall ? (n ? `安裝 ${n} 個工具` : '開始安裝') : n ? `更新 ${n} 個工具` : '開始更新';
 }
-const QUEUE_STATE = { wait: ['', '等待中'], check: ['accent', '確認工作狀態'], run: ['accent', '更新中'], done: ['ok', '完成'], skip: ['warn', '已跳過'], fail: ['danger', '失敗'] };
+const QUEUE_STATE = { wait: ['', '等待中'], check: ['accent', '確認工作狀態'], run: ['accent', '安裝中'], cancel: ['', '已取消'], done: ['ok', '完成'], skip: ['warn', '已跳過'], fail: ['danger', '失敗'] };
 function renderUpdateQueue(job) {
   const q = updateQueue, count = (s) => q.rows.filter((r) => r.state === s).length;
   $('updateAllList').replaceChildren(...q.rows.map((r) => {
@@ -1663,11 +1796,13 @@ function renderUpdateQueue(job) {
     li.append(el('span', 'tb-badge' + (tone ? ` tb-badge--${tone}` : ''), label));
     return li;
   }));
-  $('updateAllSub').textContent = q.running ? '可以關掉這個視窗，Hub 會在背景繼續更新。' : queueSummary(q);
+  setListMode(q.rows.every((r) => !r.from));
+  $('updateAllPick').classList.add('tb-hidden');
+  $('updateAllSub').textContent = q.running ? `可以關掉這個視窗，Hub 會在背景繼續${listInstall ? '安裝' : '更新'}。` : queueSummary(q);
   $('updateAllStart').classList.add('tb-hidden');
   $('updateAllClose').textContent = '關閉';
   function queueSummary() {
-    return [`完成 ${count('done')} 個`, count('skip') && `跳過 ${count('skip')} 個`, count('fail') && `失敗 ${count('fail')} 個`].filter(Boolean).join('，') + '。';
+    return [`完成 ${count('done')} 個`, count('skip') && `跳過 ${count('skip')} 個`, count('fail') && `失敗 ${count('fail')} 個`, count('cancel') && `取消 ${count('cancel')} 個`].filter(Boolean).join('，') + '。';
   }
 }
 async function followUpdateQueue() {
@@ -1681,9 +1816,10 @@ async function followUpdateQueue() {
       if (!r.queue || r.queue.id !== q.id) break;
       updateQueue = r.queue; job = r.job;
     } catch (_) { if (++missed >= 5) { updateQueue = { ...q, running: false }; break; } }
+    installNow = job && job.state === 'running' ? job : null;
     for (const r of updateQueue.rows) {
       if (r.state === 'run' || r.state === 'check') state.busy[r.id] = 'update';
-      else if (['done', 'skip', 'fail'].includes(r.state) && !finished.has(r.id)) {
+      else if (['done', 'skip', 'fail', 'cancel'].includes(r.state) && !finished.has(r.id)) {
         finished.add(r.id);
         if (r.state === 'done') { destroyFrame(r.id); releaseLists.delete(r.id); }
         updateChecks.delete(r.id);
@@ -1692,14 +1828,17 @@ async function followUpdateQueue() {
       }
     }
     renderUpdateQueue(job);
+    renderInstallBar();
     renderAll();
     if (!updateQueue.running) break;
     await new Promise((resolve) => setTimeout(resolve, 500));
   }
+  installNow = null;
+  renderInstallBar();
   for (const r of updateQueue.rows) if (!finished.has(r.id)) delete state.busy[r.id];
   await refresh();
   renderAll();
-  if (!updateAllDialog.open) toast(updateQueue.rows.some((r) => r.state === 'fail') ? 'warn' : 'ok', `全部更新：${$('updateAllSub').textContent}`, 7000);
+  if (!updateAllDialog.open) toast(updateQueue.rows.some((r) => r.state === 'fail') ? 'warn' : 'ok', `${listInstall ? '安裝多個工具' : '全部更新'}：${$('updateAllSub').textContent}`, 7000);
 }
 $('updateAll').addEventListener('click', openUpdateAll);
 $('updateAllList').addEventListener('change', syncUpdateAllStart);
@@ -1712,7 +1851,7 @@ $('updateAllStart').addEventListener('click', async () => {
   } catch (err) {
     updateAllDialog.close();
     for (const it of items) updateChecks.delete(it.id);   // 多半是檢查結果過期：重查
-    toast('danger', `無法開始更新：${err.message}`, 7000);
+    toast('danger', `無法開始${listInstall ? '安裝' : '更新'}：${err.message}`, 7000);
     renderAll();
     return;
   }
@@ -2215,7 +2354,7 @@ function renderLibrary() {
   // 已安裝、可更新的官方工具：檢查有沒有新版（共用工具頁的快取），有就在列上顯示「更新」
   for (const t of state.tools) if (t.installed && t.canUpdate) ensureUpdateCheck(t);
   const offers = rows.map((t) => updateChecks.get(t.id)?.offer?.version || '');
-  const fingerprint = JSON.stringify([state.loaded, rows, state.busy, offers]);
+  const fingerprint = JSON.stringify([state.loaded, rows, state.busy, offers, hasFeature('install-cancel')]);
   if (fingerprint === libraryFingerprint) return;
   libraryFingerprint = fingerprint;
   closeMoreMenu();   // 清單要重建：開著的「⋯」選單對應的按鈕會被換掉
@@ -2230,7 +2369,14 @@ function renderLibrary() {
   for (const [heading, tools] of groups) {
     if (!tools.length) continue;
     const section = el('section', 'hub-library-group');
-    section.append(el('h2', '', heading));
+    const title = el('h2', '', heading);
+    if (tools[0].source === 'catalog' && tools.length > 1 && hasFeature('install-cancel')) {
+      const head = el('div', 'hub-library-group__head');
+      const many = libraryButton('安裝多個…', openInstallMany);
+      many.dataset.focusKey = 'install-many';
+      head.append(title, many);
+      section.append(head);
+    } else section.append(title);
     for (const t of tools) {
       const row = el('article', 'tb-card hub-library-row');
       const glyph = el('span', 'hub-library-icon');
@@ -2616,7 +2762,7 @@ function syncHubFeatures(h) {
 }
 
 async function installTool(t) {
-  if (state.busy[t.id]) return;
+  if (state.busy[t.id] || installBusy()) return;
   state.busy[t.id] = 'install';
   renderAll();
   try {
@@ -2626,8 +2772,8 @@ async function installTool(t) {
       { label: '下載並安裝', icon: 'download', notes: update.notes, link: update.page ? { url: update.page } : null })) return;
     await downloadAndInstall(t.name, { id: t.id, version: update.version, restart: false });
     toast('ok', t.name + ' 已安裝。');
-  } catch (err) { toast('danger', '安裝失敗：' + err.message, 7000); }
-  finally { delete state.busy[t.id]; await refresh(); }
+  } catch (err) { installFailed(t.name, '安裝', err); }
+  finally { updateChecks.delete(t.id); delete state.busy[t.id]; await refresh(); }
 }
 
 function showLibraryDialog(mode, t = null) {
