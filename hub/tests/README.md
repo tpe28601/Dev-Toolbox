@@ -11,6 +11,7 @@
 | `python hub\tests\recovery_test.py` | 安裝到一半中斷後的復原（會執行 `interrupted-update.ps1`） |
 | `python hub\tests\hub_test.py` | 啟動、切換版本、全部更新、通知、重設、更新 Hub；也會執行其他 `.ps1` |
 | `python hub\tests\update_test.py <項目> <repo>` | 背景安裝與取消；項目是 `activity`、`download`、`extract`、`batch`、`hubself`、`ui` |
+| `python hub\tests\upgrade_test.py <舊版 ZIP> <新版 ZIP>` | 用真的套件更新 Hub，發版前對每個要支援的舊版各跑一次 |
 | `python hub\tests\download_stall_test.py <repo>` | 下載停住時會自己逾時（只列出結果，要自己看） |
 
 這些測試可以同時執行。最後一行 `FAILED: []` 或 `OK` 代表通過。
