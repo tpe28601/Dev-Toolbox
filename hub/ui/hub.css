@@ -658,6 +658,8 @@ button.hub-act-tool { cursor: pointer; }
 }
 
 /* 連不上 Hub 的提示（每一頁上方） */
+.hub-notice { align-items: center; margin-bottom: var(--tb-space-3); }
+.hub-notice > div { flex: 1; min-width: 0; }
 .hub-offline { flex: none; margin: var(--tb-space-1) var(--tb-space-1) var(--tb-space-2); }
 
 /* 工具啟動記錄 */

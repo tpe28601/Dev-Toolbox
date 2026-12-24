@@ -245,6 +245,9 @@ function updateOffer(t) {
 // 總覽／側欄只在還沒檢查過時查一次（伺服器有一小時快取）；過期重查交給工具頁與管理工具頁
 function peekUpdates() {
   for (const t of visibleTools()) if (t.canUpdate && t.installed && !updateChecks.has(t.id)) ensureUpdateCheck(t);
+  // Hub 沒有別的頁面會常開著查，所以過期就重查；已經查到新版就不用，提示才不會閃
+  const hub = hubUpdateTarget();
+  if (hub && !updateOffer(hub)) ensureUpdateCheck(hub);
 }
 function navDotState(t) {
   const s = toolState(t);
@@ -676,11 +679,15 @@ function renderDash() {
   // 否則 5 秒輪詢會重置過渡動畫，也容易打斷正在懸浮操作按鈕的滑鼠。
   peekUpdates();
   const offers = visibleTools().map((t) => (updateOffer(t) ? t.id + '@' + updateOffer(t).version : '')).join(',');
+  const hub = hubUpdateTarget(), hubCheck = hub && updateChecks.get(hub.id);
+  if (hubCheck && !hubCheck.pending) hubChecked = true;
+  const checks = [updateOffer(hub)?.version, hubChecked, updateErrors()];
   const elapsed = visibleTools().flatMap((t) => toolJobs(t).map(jobElapsed));
-  const fp = JSON.stringify([state.tools, state.busy, state.activity, state.activityError, offers, elapsed]);
+  const fp = JSON.stringify([state.tools, state.busy, state.activity, state.activityError, offers, checks, elapsed]);
   if (fp === state.dashFp) return;
   state.dashFp = fp;
   renderMetrics();
+  renderHubNotice();
 
   els.dashGrid.innerHTML = '';
   const linksBox = $('dashLinks');
@@ -925,6 +932,25 @@ function renderRunningJobs() {
   }
 }
 
+let hubChecked = false;   // Hub 查過一次以後，背景重查時不再顯示「檢查中」
+// 查不到新版的數量（工具＋Hub）：有的話不能說「都是最新版」
+function updateErrors() {
+  return [hubUpdateTarget(), ...visibleTools().filter((t) => t.canUpdate && t.installed)]
+    .filter((t) => t && updateChecks.get(t.id)?.status === 'error').length;
+}
+function openHubUpdate() {
+  state.page = 'settings';
+  setSettingsTab('about');
+  renderAll();
+}
+// Hub 自己有新版：總覽最上面提示，帶到設定 › 關於
+function renderHubNotice() {
+  const offer = updateOffer(hubUpdateTarget());
+  $('hubNotice').classList.toggle('tb-hidden', !offer);
+  if (offer) $('hubNoticeText').textContent = `Hub 有新版 v${offer.version}，目前是 v${state.hub.version}。`;
+}
+$('hubNoticeOpen').addEventListener('click', openHubUpdate);
+
 // 總覽上方 4 個指標：執行中工具、可更新、今天的工作、今天失敗（資料來自 /api/tools、更新檢查、/api/activity）
 function renderMetrics() {
   const box = $('dashMetrics');
@@ -933,7 +959,10 @@ function renderMetrics() {
   const run = tools.filter((t) => t.running);
   const ext = run.filter((t) => !t.running.managed).length;
   const upd = tools.filter((t) => updateOffer(t));
-  const pending = tools.some((t) => t.canUpdate && updateChecks.get(t.id)?.pending);
+  const hub = hubUpdateTarget(), hubOffer = updateOffer(hub);
+  const pending = (hub && !hubChecked) || tools.some((t) => t.canUpdate && updateChecks.get(t.id)?.pending);
+  const newer = [...(hubOffer ? [`Hub v${hubOffer.version}`] : []), ...upd.map((t) => `${t.name} v${updateOffer(t).version}`)];
+  const errors = updateErrors();
   const acts = ((state.activity && state.activity.result) || []).filter((a) => a.time >= todayStart());
   // 今天的數字由 Hub 算（清單只有最近 40 筆，工作多時會少算）；舊伺服器沒有就用清單算
   const today = state.activity?.today || { total: acts.length, fail: acts.filter((a) => a.status === 'fail').length, warn: acts.filter((a) => a.status === 'warn').length };
@@ -949,9 +978,10 @@ function renderMetrics() {
   box.replaceChildren(
     metric(run.length ? 'ok' : '', '執行中的工具', `${run.length} / ${tools.length}`,
       run.length ? run.map((t) => t.name).join('、') + (ext ? `（${ext} 個外部啟動）` : '') : '都沒有在執行'),
-    metric(upd.length ? 'warn' : '', '可以更新', pending && !upd.length ? '…' : upd.length,
-      upd.length ? upd.map((t) => `${t.name} v${updateOffer(t).version}`).join('、') : (pending ? '檢查中' : '都是最新版'),
-      upd.length ? () => { state.page = 'manage'; setUrl(); renderAll(); } : null, upd.length ? '到管理工具更新' : ''),
+    metric(newer.length ? 'warn' : '', '可以更新', pending && !newer.length ? '…' : newer.length,
+      newer.length ? newer.join('、') : pending ? '檢查中' : errors ? `${errors} 個查不到新版` : '都是最新版',
+      upd.length ? () => { state.page = 'manage'; setUrl(); renderAll(); } : hubOffer ? openHubUpdate : null,
+      upd.length ? '到管理工具更新' : hubOffer ? '到設定 › 關於更新 Hub' : ''),
     ...(!state.activity && !state.activityError ? [
       metric('', '今天的工作', '…', '讀取中'),
       metric('', '今天失敗', '…', '讀取中'),
@@ -1608,7 +1638,7 @@ async function openUpdateAll() {
     li.append(label);
     return li;
   }));
-  $('updateAllSub').textContent = '會一個一個依序安裝，失敗的會改回原本的版本。Hub 自己的更新在設定 › 更新。';
+  $('updateAllSub').textContent = '會一個一個依序安裝，失敗的會改回原本的版本。Hub 自己的更新在設定 › 關於。';
   $('updateAllClose').textContent = '取消';
   $('updateAllStart').classList.remove('tb-hidden');
   syncUpdateAllStart();
