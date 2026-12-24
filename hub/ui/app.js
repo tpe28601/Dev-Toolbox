@@ -48,6 +48,7 @@ const state = {
   busy: {},          // id -> 'start' | 'stop'
   lastError: {},     // id -> message
   activity: null,    // /api/activity 最近的工作（總覽頁輪詢）
+  activityError: false,   // 這一次讀不到：不能當成「沒有工作、沒有失敗」
   dashFp: '',        // 總覽卡片的渲染指紋：資料沒變就不重建（避免 5 秒輪詢打斷懸浮按鈕）
   failCount: 0,      // 連續連線失敗次數；偶發一次不顯示錯誤
   pollTimer: null,
@@ -676,7 +677,7 @@ function renderDash() {
   peekUpdates();
   const offers = visibleTools().map((t) => (updateOffer(t) ? t.id + '@' + updateOffer(t).version : '')).join(',');
   const elapsed = visibleTools().flatMap((t) => toolJobs(t).map(jobElapsed));
-  const fp = JSON.stringify([state.tools, state.busy, state.activity, offers, elapsed]);
+  const fp = JSON.stringify([state.tools, state.busy, state.activity, state.activityError, offers, elapsed]);
   if (fp === state.dashFp) return;
   state.dashFp = fp;
   renderMetrics();
@@ -869,7 +870,7 @@ function renderActivity() {
   $('dashActLess').classList.toggle('tb-hidden', items.length <= ACT_FIRST);
   renderRunningJobs();
   if (!items.length) {
-    if (!els.dashActs.children.length) els.dashActs.appendChild(el('li', 'tb-muted tb-small hub-timeline__empty', '目前沒有工作記錄；工具執行過工作後會顯示在這裡。'));
+    if (!els.dashActs.children.length) els.dashActs.appendChild(el('li', 'tb-muted tb-small hub-timeline__empty', state.activityError ? '讀不到工作記錄，Hub 會繼續重試。' : !state.activity ? '讀取中…' : '目前沒有工作記錄；工具執行過工作後會顯示在這裡。'));
     return;
   }
   let group = '';
@@ -951,8 +952,16 @@ function renderMetrics() {
     metric(upd.length ? 'warn' : '', '可以更新', pending && !upd.length ? '…' : upd.length,
       upd.length ? upd.map((t) => `${t.name} v${updateOffer(t).version}`).join('、') : (pending ? '檢查中' : '都是最新版'),
       upd.length ? () => { state.page = 'manage'; setUrl(); renderAll(); } : null, upd.length ? '到管理工具更新' : ''),
-    metric('', '今天的工作', total, total ? `${total - fails - warns - stopped} 成功${warns ? ` · ${warns} 有略過` : ''}${stopped ? ` · ${stopped} 已取消` : ''}` : '今天還沒有工作'),
-    metric(fails ? 'danger' : '', '今天失敗', fails, fails ? '看下方「最近的工作」' : '沒有失敗'),
+    ...(!state.activity && !state.activityError ? [
+      metric('', '今天的工作', '…', '讀取中'),
+      metric('', '今天失敗', '…', '讀取中'),
+    ] : state.activityError ? [
+      metric('warn', '今天的工作', '—', '讀不到工作記錄'),
+      metric('warn', '今天失敗', '—', '讀不到，不代表沒有失敗'),
+    ] : [
+      metric('', '今天的工作', total, total ? `${total - fails - warns - stopped} 成功${warns ? ` · ${warns} 有略過` : ''}${stopped ? ` · ${stopped} 已取消` : ''}` : '今天還沒有工作'),
+      metric(fails ? 'danger' : '', '今天失敗', fails, fails ? '看下方「最近的工作」' : '沒有失敗'),
+    ]),
   );
 }
 
@@ -1031,6 +1040,7 @@ async function refresh() {
       state.hub = hb.status === 'fulfilled' ? hb.value : null;
       state.hubAt = performance.now();
       state.activity = act.status === 'fulfilled' ? act.value : null;
+      state.activityError = act.status !== 'fulfilled';
     }
     state.failCount = 0;
     showOffline(false);

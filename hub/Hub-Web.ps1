@@ -836,7 +836,8 @@ function Get-Activity([int]$Limit) {
         $title = $kindCn
         if ($h.meta) {
             $srcName = if ($h.meta.src) { Split-Path ([string]$h.meta.src) -Leaf } else { '' }
-            $nDst = @(($h.meta.dsts | ForEach-Object { Split-Path ([string]$_) -Leaf }) | Where-Object { $_ })
+            # 抓取遠端和建工作樹沒有 dsts：空值要先濾掉，Split-Path 收到空字串會擲例外
+            $nDst = @($h.meta.dsts | Where-Object { $_ } | ForEach-Object { Split-Path ([string]$_) -Leaf } | Where-Object { $_ })
             if ($srcName -and $nDst.Count -ge 1) {
                 $t1 = $nDst[0]
                 $more = if ($nDst.Count -gt 1) { " 等 $($nDst.Count) 個" } else { '' }
