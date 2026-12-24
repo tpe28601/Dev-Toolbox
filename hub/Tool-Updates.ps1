@@ -475,11 +475,18 @@ function Expand-ToolRelease([string]$Zip, [string]$Destination, [string]$Id, [st
     }
 }
 
+# 寫到磁碟才回來，之後斷電也不會變成空檔
+function Write-FlushedText([string]$Path, [string]$Text) {
+    $bytes = (New-Object Text.UTF8Encoding($false)).GetBytes($Text)
+    $file = [IO.File]::Create($Path)
+    try { $file.Write($bytes, 0, $bytes.Length); $file.Flush($true) } finally { $file.Dispose() }
+}
+
 function Write-ActiveToolVersion([string]$ToolStore, [string]$Version, [string]$Stage) {
     $pointer = Join-Path $ToolStore 'active.txt'
     if (-not $Version) { [IO.File]::Delete($pointer); return }
     $pending = Join-Path $Stage 'active.txt'
-    [IO.File]::WriteAllText($pending, $Version)
+    Write-FlushedText $pending $Version
     if ([IO.File]::Exists($pointer)) {
         [IO.File]::Replace($pending, $pointer, (Join-Path $Stage 'previous-active.txt'))
     } else { [IO.File]::Move($pending, $pointer) }
@@ -502,6 +509,86 @@ function Restore-ActiveToolVersion([string]$ToolStore, [string]$Version, [string
             Start-Sleep -Milliseconds 300
         }
     }
+}
+
+# ---------------- 安裝到一半中斷（程式被結束、斷電）的復原 ----------------
+# 替換檔案之前先寫 previous.txt：原本的版本、要換成的版本、原本的 pinned.txt，一行一個（空的版本是內附版或尚未安裝）。
+# 新版確認能用、或已經改回原本的版本後刪除；還留著就代表上次沒有做完，由 Repair-ToolStore 改回去。
+function Write-UpdateJournal([string]$ToolStore, [string]$From, [string]$To) {
+    $pinned = Join-Path $ToolStore 'pinned.txt'
+    $held = if ([IO.File]::Exists($pinned)) { [IO.File]::ReadAllText($pinned).Trim() } else { '' }
+    Write-FlushedText (Join-Path $ToolStore 'previous.txt') "$From`n$To`n$held`n"
+}
+
+function Remove-UpdateJournal([string]$ToolStore) {
+    for ($try = 1; $try -le 10; $try++) {
+        try { [IO.File]::Delete((Join-Path $ToolStore 'previous.txt')); return } catch { Start-Sleep -Milliseconds 300 }
+    }
+}
+
+function Test-ToolVersionDir([string]$Directory, [string]$Id, [string]$Version) {
+    try {
+        $m = [IO.File]::ReadAllText((Join-Path $Directory 'tool.json')) | ConvertFrom-Json
+        return ($m.id -ceq $Id -and $m.version -ceq $Version)
+    } catch { return $false }
+}
+
+# 呼叫前要先取得 update.lock。回傳 @{ version = 改回的版本（沒有改就是 $null；空字串是改回內附版或尚未安裝）; leftovers = 可以刪除的暫存資料夾 }
+function Repair-ToolStore([string]$ToolStore, [string]$Id) {
+    $result = @{ version = $null; leftovers = @() }
+    $journalPath = Join-Path $ToolStore 'previous.txt'
+    $journal = $null
+    if ([IO.File]::Exists($journalPath)) {
+        $lines = [IO.File]::ReadAllText($journalPath) -split "`n"
+        # 內容不完整代表寫到一半就中斷，那時還沒開始替換
+        if ($lines.Count -ge 4) { $journal = @{ From = $lines[0]; To = $lines[1]; Held = $lines[2] } }
+    }
+    foreach ($stage in @(Get-ChildItem -LiteralPath $ToolStore -Directory -Force | Where-Object { $_.Name -cmatch '^\.stage-[0-9a-f]{8}$' -and -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) })) {
+        # stale 是被換下來的同一版：新的沒有放好，或還沒確認能用時，搬回去。搬不動就留著，下次再試
+        $stale = Join-Path $stage.FullName 'stale'
+        try {
+            $version = try { [string]([IO.File]::ReadAllText((Join-Path $stale 'tool.json')) | ConvertFrom-Json).version } catch { '' }
+            if ((ConvertTo-ToolVersion $version) -and (Test-ToolVersionDir $stale $Id $version)) {
+                $destination = Join-Path $ToolStore $version
+                if ($journal -and $journal.To -ceq $version -and [IO.Directory]::Exists($destination)) {
+                    [IO.Directory]::Move($destination, (Join-Path $stage.FullName ('failed-' + [guid]::NewGuid().ToString('N').Substring(0, 8))))
+                }
+                if (-not [IO.Directory]::Exists($destination)) { [IO.Directory]::Move($stale, $destination) }
+            }
+            $result.leftovers += $stage.FullName
+        } catch { }
+    }
+    $active = "$(Read-ActiveToolVersion $ToolStore)"
+    $pointerEmpty = -not $active -and [IO.File]::Exists((Join-Path $ToolStore 'active.txt'))
+    $target = $null
+    if ($journal -and ($active -ceq $journal.To -or ($active -and -not (ConvertTo-ToolVersion $active)) -or $pointerEmpty) -and
+        (-not $journal.From -or (Test-ToolVersionDir (Join-Path $ToolStore $journal.From) $Id $journal.From))) { $target = $journal.From }
+    elseif ([IO.File]::Exists((Join-Path $ToolStore 'active.txt')) -and -not ((ConvertTo-ToolVersion $active) -and (Test-ToolVersionDir (Join-Path $ToolStore $active) $Id $active))) {
+        # 指標壞掉又不知道原本的版本：用最新的完整版本，不要變成沒有安裝
+        $target = Get-ChildItem -LiteralPath $ToolStore -Directory | Where-Object { (ConvertTo-ToolVersion $_.Name) -and (Test-ToolVersionDir $_.FullName $Id $_.Name) } |
+            Sort-Object { ConvertTo-ToolVersion $_.Name } -Descending | Select-Object -First 1 -ExpandProperty Name
+    }
+    if ($null -ne $target -and $target -cne $active) {
+        $stage = Join-Path $ToolStore ('.stage-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+        [void][IO.Directory]::CreateDirectory($stage)
+        try { Write-ActiveToolVersion $ToolStore $target $stage } finally { [IO.Directory]::Delete($stage, $true) }
+        $result.version = $target
+    }
+    if ($journal -and $journal.Held) { Write-FlushedText (Join-Path $ToolStore 'pinned.txt') $journal.Held }
+    Remove-UpdateJournal $ToolStore
+    return $result
+}
+
+# 啟動時呼叫。正在安裝（拿不到 update.lock）就不動；復原失敗時紀錄還在，下次啟動再試
+function Restore-InterruptedUpdate([string]$Store, [string]$Id) {
+    $toolStore = Join-Path $Store $Id
+    $nothing = @{ version = $null; leftovers = @() }
+    if (-not [IO.Directory]::Exists($toolStore)) { return $nothing }
+    $lock = $null
+    try {
+        $lock = [IO.File]::Open((Join-Path $toolStore 'update.lock'), 'OpenOrCreate', 'ReadWrite', 'None')
+        return (Repair-ToolStore $toolStore $Id)
+    } catch { return $nothing } finally { if ($lock) { $lock.Dispose() } }
 }
 
 # 剛結束的程序可能還占用檔案幾秒，搬不動時再試
@@ -528,6 +615,7 @@ function Install-ToolRelease([string]$Store, $Tool, $Offer, [scriptblock]$Before
     $stage = Join-Path $toolStore ('.stage-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
     $keepStage = $false
     try {
+        foreach ($leftover in (Repair-ToolStore $toolStore $Tool.Id).leftovers) { try { [IO.Directory]::Delete($leftover, $true) } catch { } }
         $previous = Read-ActiveToolVersion $toolStore
         if (-not $AnyVersion -and $previous -and (ConvertTo-ToolVersion $previous) -ge $version) { throw '這個工具已更新，請重新檢查版本。' }
         [void][IO.Directory]::CreateDirectory($stage)
@@ -571,6 +659,7 @@ function Install-ToolRelease([string]$Store, $Tool, $Offer, [scriptblock]$Before
         $stale = Join-Path $stage 'stale'
         $moved = $false
         $replaced = $false
+        Write-UpdateJournal $toolStore $previous $Offer.version
         try {
             & $BeforeSwitch
             # A previous interrupted update may have prepared this version without activating it.
@@ -598,6 +687,7 @@ function Install-ToolRelease([string]$Store, $Tool, $Offer, [scriptblock]$Before
                     $lost += " 原本的 v$($Offer.version) 搬不回去，已保留在 ${stale}：$($_.Exception.Message)"
                 }
             }
+            if (-not $pointerError -and -not $kept) { Remove-UpdateJournal $toolStore }   # 還沒復原完的，下次啟動再試
             # 目前版本就是搬不回去的那一份時，沒有可以重新啟動的版本
             if (-not $kept -or $previous -cne $Offer.version) {
                 try { & $Recover $pointerError } catch {
@@ -607,6 +697,7 @@ function Install-ToolRelease([string]$Store, $Tool, $Offer, [scriptblock]$Before
             if ($lost) { throw "$($failure.Exception.Message)$lost" }
             throw $failure
         }
+        Remove-UpdateJournal $toolStore
         return [pscustomobject]@{ version = $Offer.version }
     } finally {
         try {

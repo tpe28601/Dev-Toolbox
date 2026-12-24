@@ -150,9 +150,11 @@ function Switch-StoredTool([string]$Store, $Tool, $Offer, [scriptblock]$BeforeSw
     $lock = [IO.File]::Open((Join-Path $toolStore 'update.lock'), 'OpenOrCreate', 'ReadWrite', 'None')
     $stage = Join-Path $toolStore ('.stage-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
     try {
+        foreach ($leftover in (Repair-ToolStore $toolStore $Tool.Id).leftovers) { try { [IO.Directory]::Delete($leftover, $true) } catch { } }
         if (-not $Offer.bundled -and -not (Test-StoredToolVersion $toolStore $Tool.Id $Offer.version)) { throw '本機的這個版本已經不在或不完整，請重新選擇。' }
         $previous = Read-ActiveToolVersion $toolStore
         [void][IO.Directory]::CreateDirectory($stage)
+        Write-UpdateJournal $toolStore $previous $(if ($Offer.bundled) { '' } else { $Offer.version })
         try {
             & $BeforeSwitch
             Write-ActiveToolVersion $toolStore $(if ($Offer.bundled) { '' } else { $Offer.version }) $stage
@@ -160,12 +162,14 @@ function Switch-StoredTool([string]$Store, $Tool, $Offer, [scriptblock]$BeforeSw
         } catch {
             $failure = $_
             $pointerError = Restore-ActiveToolVersion $toolStore $previous $stage
+            if (-not $pointerError) { Remove-UpdateJournal $toolStore }
             try { & $Recover $pointerError } catch {
                 throw "$($failure.Exception.Message) $(if ($pointerError) { $pointerError } else { '已改回原本的版本，但重新啟動失敗' })：$($_.Exception.Message)"
             }
             if ($pointerError) { throw "$($failure.Exception.Message) $pointerError" }
             throw $failure
         }
+        Remove-UpdateJournal $toolStore
         return [pscustomobject]@{ version = $Offer.version }
     } finally {
         try { if ([IO.Directory]::Exists($stage)) { [IO.Directory]::Delete($stage, $true) } } catch { }

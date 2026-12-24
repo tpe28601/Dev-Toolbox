@@ -49,6 +49,8 @@ $script:ToolUpdateStore = Get-HubUpdateStore $InstallationRoot $script:HubLibrar
 $script:HubLibraryDataStore = if ($DataDir) { Get-HubLegacyStore $InstallationRoot $script:DataDir } else { $script:HubLibraryStore }
 $script:ToolUpdateOffers = @{}
 $script:ToolPickOffers = @{}     # 使用者在版本清單選的版本，和一般更新分開記
+# 上次更新 Hub 到一半中斷時，先改回原本的版本。READY 之前不能輸出文字
+$script:HubRepair = Restore-InterruptedUpdate $ToolUpdateStore 'dev-toolbox'
 $activeHubDir = Resolve-ToolUpdateDir $ToolUpdateStore 'dev-toolbox' $script:HubManifest.version $HubRoot
 if ($activeHubDir -ne $HubRoot) {
     $launch = @{ InstallationRoot = $InstallationRoot; DataDir = $script:DataDir; OpenBrowser = $OpenBrowser; Force = $Force }
@@ -68,6 +70,27 @@ foreach ($d in @($script:DataDir, (Join-Path $script:DataDir 'jobs'))) {
 # ---------------- 工具清單（讀 tools\*\tool.json，與 hub.ps1 同邏輯） ----------------
 . (Join-Path $PSScriptRoot 'Tool-Library.ps1')
 function Get-Tools { Get-HubLibraryTools -IncludeCatalog }
+
+# 上次安裝到一半中斷的工具，改回原本的版本。回傳 @{ notes = 要寫進記錄的說明; folders = 可以刪除的暫存資料夾 }
+function Restore-InterruptedTools {
+    $stores = @(foreach ($id in $script:OfficialToolNames.Keys) { , @($ToolUpdateStore, $id) })
+    foreach ($record in (Get-ToolLibrary).imports) {
+        if (-not $script:ToolReleaseRepos.ContainsKey([string]$record.id)) { continue }
+        try { $stores += , @((Get-ImportedToolStore $record.path $record.id), $record.id) } catch { }
+    }
+    $done = @{ notes = @(); folders = @($script:HubRepair.leftovers) }
+    foreach ($s in $stores) {
+        $r = Restore-InterruptedUpdate $s[0] $s[1]
+        $done.folders += @($r.leftovers)
+        if ($null -ne $r.version) { $done.notes += "$($s[1]) 上次更新沒有完成，已改回 $(if ($r.version) { "v$($r.version)" } else { '更新前的狀態' })。" }
+    }
+    # 解除安裝或清除資料時已經移走、但沒有刪完的
+    foreach ($root in $ToolUpdateStore, (Get-ToolDataRoot)) {
+        $done.folders += @(Get-ChildItem -LiteralPath $root -Directory -Force -ErrorAction SilentlyContinue |
+            Where-Object { $_.Name -cmatch '^\.removed-[0-9a-f]{32}$' -and -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) } | ForEach-Object FullName)
+    }
+    return $done
+}
 
 # ---------------- 執行中的工具服務 ----------------
 # $script:ToolProcs[id] = @{ Proc; Port; Url; OutFile; ErrFile; StartedAt; Keep; Origin }
@@ -2662,6 +2685,7 @@ if (-not $listener) {
     if ($script:PortExplicit) { Write-Host '不指定 -Port 時會自動找可用的 port。' -ForegroundColor Gray }
     exit 5
 }
+$interrupted = Restore-InterruptedTools
 foreach ($k in $keptTools) {
     try { $null = $k.Proc.Handle } catch { }   # 結束後才讀得到 ExitCode
     $script:ToolProcs[$k.Id] = @{ Proc = $k.Proc; Port = $k.Port; Url = "http://127.0.0.1:$($k.Port)"; OutFile = $k.OutFile; ErrFile = $k.ErrFile
@@ -2679,6 +2703,7 @@ Write-HubRunFile
 [Console]::Out.WriteLine("READY http://127.0.0.1:$Port")
 [Console]::Out.Flush()
 # READY 必須是第一行：更新 Hub 時，舊 Hub 只看第一行來判斷新 Hub 有沒有啟動成功
+foreach ($note in $interrupted.notes) { Write-Host $note -ForegroundColor Yellow }
 $finalPort = if ($script:TakeOver) { $TakeOverPort } else { $Port }
 foreach ($k in $keptTools) {
     Write-Host "接回仍在執行的工具：$($k.Id)（port $($k.Port)）" -ForegroundColor Gray
@@ -2696,6 +2721,9 @@ if ($OpenBrowser) { Open-HubWindow $url ((Get-HubSettings).appWindow) }
 # 設定「關閉 Hub 後工具繼續執行」時留著不動
 $pendingCtx = $null
 Start-JobWatch
+if ($interrupted.folders.Count) {
+    [void](Start-HubTask { param($folders) foreach ($f in $folders) { try { [IO.Directory]::Delete($f, $true) } catch { } } } @(, $interrupted.folders))
+}
 try {
     while (-not $script:Shutdown) {
         if (-not $pendingCtx) { $pendingCtx = $listener.BeginGetContext($null, $null) }

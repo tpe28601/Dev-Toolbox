@@ -1,0 +1,105 @@
+﻿# 安裝到一半程式被結束或斷電，下次啟動時要回到原本的版本。由 recovery_test.py 執行；參數是暫存資料夾
+param([string]$Root, [string]$KillAt)
+$ErrorActionPreference = 'Stop'
+$repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+foreach ($f in 'Tool-Updates.ps1', 'Tool-Library.ps1', 'Tool-Install.ps1') { . (Join-Path $repo "hub/$f") }
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+
+$id = 'git-ref-manager'
+$store = Join-Path $Root 'updates'
+$dir = Join-Path $store $id
+$tool = [pscustomobject]@{ Id = $id; Version = '0.0.1'; Dir = '' }
+function Write-Text($path, $text) { [void][IO.Directory]::CreateDirectory((Split-Path -Parent $path)); [IO.File]::WriteAllText($path, $text) }
+function Read-Text($name) { $p = Join-Path $dir $name; if ([IO.File]::Exists($p)) { [IO.File]::ReadAllText($p) } else { '（沒有）' } }
+function Add-Version($path, $version, $mark) {
+    Write-Text (Join-Path $path 'tool.json') ('{"specVersion":1,"kind":"tool","id":"' + $id + '","name":"g","version":"' + $version + '","runtime":{"kind":"powershell"},"web":{"entry":"web.ps1","defaultPort":8720,"health":"/api/health"}}')
+    Write-Text (Join-Path $path 'web.ps1') $mark
+}
+function Get-Mark($version) { Read-Text "$version/web.ps1" }
+
+if ($KillAt) {   # 在另一個行程執行安裝，做到指定的步驟時直接結束自己
+    $kill = { [Diagnostics.Process]::GetCurrentProcess().Kill(); Start-Sleep 30 }
+    $before = if ($KillAt -eq 'before') { $kill } else { { Set-HeldToolVersion $dir '0.0.2' } }
+    if ($KillAt -eq 'switch') { [void](Switch-StoredTool $store $tool ([pscustomobject]@{ version = '0.0.2' }) $before $kill {}); return }
+    if ($KillAt -eq 'bundled') { [void](Switch-StoredTool $store $tool ([pscustomobject]@{ version = '0.0.1'; bundled = $true }) { Set-HeldToolVersion $dir '' } $kill {}); return }
+    $zip = Join-Path $Root 'new.zip'
+    $offer = [pscustomobject]@{ version = '0.0.2'; size = (Get-Item $zip).Length; sha256 = (Get-FileHash $zip -Algorithm SHA256).Hash; preparedZip = $zip }
+    [void](Install-ToolRelease $store $tool $offer $before $kill {} -AnyVersion)
+    return
+}
+
+$script:failed = 0
+function Test-Case($name, $actual, $expected) {
+    if ("$actual" -ceq "$expected") { "PASS $name" } else { $script:failed++; "FAIL $name：得到「$actual」，應該是「$expected」" }
+}
+function New-Case([switch]$Stored, [string]$Active = '0.0.1') {
+    if ([IO.Directory]::Exists($store)) { [IO.Directory]::Delete($store, $true) }
+    Add-Version "$dir/0.0.1" '0.0.1' 'one'
+    if ($Stored) { Add-Version "$dir/0.0.2" '0.0.2' 'old two' }
+    if ($Active) { Write-Text "$dir/active.txt" $Active }
+    $payload = Join-Path $Root 'payload'
+    if ([IO.Directory]::Exists($payload)) { [IO.Directory]::Delete($payload, $true) }
+    Add-Version $payload '0.0.2' 'new two'
+    [IO.File]::Delete((Join-Path $Root 'new.zip'))
+    [IO.Compression.ZipFile]::CreateFromDirectory($payload, (Join-Path $Root 'new.zip'))
+}
+function Stop-InstallAt($step) {
+    $exe = (Get-Process -Id $PID).Path
+    & $exe -NoProfile -ExecutionPolicy Bypass -File $PSCommandPath -Root $Root -KillAt $step 2>&1 | Out-Null
+}
+# 模擬下次啟動，回傳「版本指標 停住的版本 新舊檔案 剩下的紀錄和暫存」
+function Restart-Hub {
+    $r = Restore-InterruptedUpdate $store $id
+    foreach ($d in $r.leftovers) { [IO.Directory]::Delete($d, $true) }
+    $left = @(Get-ChildItem -LiteralPath $dir -Force | Where-Object { $_.Name -like '.stage-*' -or $_.Name -eq 'previous.txt' }).Count
+    "$(Read-Text 'active.txt') $(Read-HeldToolVersion $dir) $(Get-Mark '0.0.2') $left"
+}
+
+New-Case; Stop-InstallAt 'after'
+Test-Case '中斷時已經指向新版' (Read-Text 'active.txt') '0.0.2'
+Test-Case '新版還沒確認就中斷' (Restart-Hub) '0.0.1  new two 0'
+New-Case; Write-Text "$dir/pinned.txt" '0.0.1'; Stop-InstallAt 'after'
+Test-Case '停住的版本一起改回' (Restart-Hub) '0.0.1 0.0.1 new two 0'
+New-Case -Active ''; Stop-InstallAt 'after'
+Test-Case '第一次安裝就中斷' (Restart-Hub) '（沒有）  new two 0'
+New-Case -Stored; Stop-InstallAt 'after'
+Test-Case '重裝本機已有的版本' (Restart-Hub) '0.0.1  old two 0'
+New-Case -Stored; Stop-InstallAt 'switch'
+Test-Case '切換版本時中斷' (Restart-Hub) '0.0.1  old two 0'
+New-Case -Stored -Active '0.0.2'; Stop-InstallAt 'bundled'
+Test-Case '切換到內附版時中斷' (Restart-Hub) '0.0.2  old two 0'
+New-Case; Stop-InstallAt 'before'
+Test-Case '還沒切換就中斷' (Restart-Hub) '0.0.1  （沒有） 0'
+
+New-Case; Stop-InstallAt 'after'; Write-Text "$dir/active.txt" ''
+Test-Case '指標變成空檔' (Restart-Hub) '0.0.1  new two 0'
+New-Case; Stop-InstallAt 'after'; Add-Version "$dir/0.0.3" '0.0.3' 'three'; Write-Text "$dir/active.txt" '0.0.3'
+Test-Case '中斷後用舊版更新程式更新過' (Restart-Hub) '0.0.3  new two 0'
+
+New-Case -Stored; Write-Text "$dir/active.txt" "`0`0`0`0`0"; Add-Version "$dir/0.0.9" '0.0.8' 'wrong'
+Test-Case '指標壞掉、沒有紀錄：用最新的完整版本' (Restart-Hub) '0.0.2  old two 0'
+New-Case; Write-Text "$dir/active.txt" '0.0.5'
+Test-Case '指標指到不存在的版本' (Restart-Hub) '0.0.1  （沒有） 0'
+New-Case -Active ''
+Test-Case '沒有指標時不動' (Restart-Hub) '（沒有）  （沒有） 0'
+
+New-Case -Stored; [void][IO.Directory]::CreateDirectory("$dir/.stage-0123abcd"); [IO.Directory]::Move("$dir/0.0.2", "$dir/.stage-0123abcd/stale")
+Test-Case '搬走後就中斷，把唯一的一份搬回來' (Restart-Hub) '0.0.1  old two 0'
+
+New-Case; Stop-InstallAt 'after'
+$lock = [IO.File]::Open("$dir/update.lock", 'OpenOrCreate', 'ReadWrite', 'None')
+$r = Restore-InterruptedUpdate $store $id
+Test-Case '另一個安裝正在進行時不動' "$(Read-Text 'active.txt') $($r.leftovers.Count)" '0.0.2 0'
+$lock.Dispose()
+
+$zip = Join-Path $Root 'new.zip'
+$offer = { [pscustomobject]@{ version = '0.0.2'; size = (Get-Item $zip).Length; sha256 = (Get-FileHash $zip -Algorithm SHA256).Hash; preparedZip = $zip } }
+New-Case; [void](Install-ToolRelease $store $tool (& $offer) {} {} {} -AnyVersion)
+Test-Case '正常安裝不留紀錄' "$(Read-Text 'active.txt') $(Read-Text 'previous.txt')" '0.0.2 （沒有）'
+New-Case; try { [void](Install-ToolRelease $store $tool (& $offer) {} { throw '健康檢查失敗' } {} -AnyVersion) } catch { }
+Test-Case '安裝失敗改回後不留紀錄' "$(Read-Text 'active.txt') $(Read-Text 'previous.txt')" '0.0.1 （沒有）'
+New-Case; Stop-InstallAt 'after'
+[IO.File]::Delete($zip); [IO.Compression.ZipFile]::CreateFromDirectory((Join-Path $Root 'payload'), $zip)
+try { [void](Install-ToolRelease $store $tool (& $offer) {} { throw '健康檢查失敗' } {} -AnyVersion) } catch { }
+Test-Case '中斷後直接再裝一次又失敗' (Restart-Hub) '0.0.1  new two 0'
+exit $script:failed

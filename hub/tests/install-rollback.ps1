@@ -17,7 +17,7 @@ if($script:fs){$script:fs.Dispose()}
 "占用 $($msg -match '搬不回去，已保留在') $(@(Get-ChildItem $d -Recurse -Force -Filter old.txt).Count -eq 1) $(-not $script:called) $msg"
 
 # 版本指標寫不進去。目前版本 0.0.1，重裝本機已有的 0.0.2
-function Set-Old { [void][IO.Directory]::CreateDirectory("$d/0.0.1"); [IO.File]::WriteAllText("$d/0.0.1/tool.json",'{}'); [IO.File]::WriteAllText("$d/active.txt",'0.0.1') }
+function Set-Old { [void][IO.Directory]::CreateDirectory("$d/0.0.1"); [IO.File]::WriteAllText("$d/0.0.1/tool.json",'{"id":"git-ref-manager","version":"0.0.1"}'); [IO.File]::WriteAllText("$d/active.txt",'0.0.1') }
 function Hold-Pointer { [IO.File]::Open("$d/active.txt",'Open','Read','Read') }
 $offer=New-Case; Set-Old; $script:arg='無'; $msg=''
 try { [void](Install-ToolRelease $store $tool $offer {} { [void][IO.Directory]::CreateDirectory("$stage/active.txt"); throw '健康檢查失敗' } { $script:arg="[$($args[0])]" } -AnyVersion) } catch { $msg="$_" }

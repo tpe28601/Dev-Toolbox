@@ -77,7 +77,7 @@ function Get-ToolCleanupProduct([string]$Store, [string]$Id, [string[]]$ProcessT
     $skipped = New-Object System.Collections.Generic.List[object]
     foreach ($e in ([IO.DirectoryInfo]::new($toolStore)).GetFileSystemInfos()) {
         if ($e -isnot [IO.DirectoryInfo]) {
-            if ($e.Name -notin @('active.txt', 'pinned.txt', 'update.lock')) { $skipped.Add((New-CleanupEntry $e.Name $e.FullName $e.Length '不明檔案，保留')) }
+            if ($e.Name -notin @('active.txt', 'pinned.txt', 'previous.txt', 'update.lock')) { $skipped.Add((New-CleanupEntry $e.Name $e.FullName $e.Length '不明檔案，保留')) }
             continue
         }
         if ($e.Attributes -band [IO.FileAttributes]::ReparsePoint) { $skipped.Add((New-CleanupEntry $e.Name $e.FullName 0 '連結（junction），不跟隨')); continue }
