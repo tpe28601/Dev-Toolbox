@@ -145,7 +145,7 @@ PowerShell 工具的 Web 伺服器請用 `System.Net.HttpListener`（http.sys）
 
 1. 只綁定 `127.0.0.1`。
 2. `Host` 標頭必須是 `127.0.0.1:<port>` 或 `localhost:<port>`（防 DNS rebinding）。
-3. 非 GET／HEAD 請求：
+3. HEAD 只能對應到 GET 的路由，或直接回 `405`，不能執行 POST 的動作。其他非 GET 請求：
    - 必須帶 `X-Toolbox-Request: 1`（強制瀏覽器先做 CORS preflight，其他網頁無法直接觸發）。
    - 若有 `Origin`，必須是自己或 Hub 的位址（`--hub-origin` 給的網址，沒給時為 `http://127.0.0.1:8700`、`http://localhost:8700`）。
    - 不回應 CORS preflight，也不送 `Access-Control-Allow-*` 標頭。

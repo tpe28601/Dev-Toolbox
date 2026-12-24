@@ -1101,7 +1101,8 @@ function Test-RequestAllowed($req) {
         return @{ Status = 403; Code = 'FORBIDDEN_HOST'; Message = "不允許的 Host：$hostHdr" }
     }
     $method = ([string]$req.Method).ToUpperInvariant()
-    if ($method -eq 'GET' -or $method -eq 'HEAD') { return $null }
+    if ($method -eq 'GET') { return $null }
+    # HEAD 也不支援：路由只分 GET 和 POST，放行的話會不經下面的檢查就執行 POST 的動作
     if ($method -ne 'POST') {
         return @{ Status = 405; Code = 'METHOD_NOT_ALLOWED'; Message = "不支援的方法：$method" }
     }
