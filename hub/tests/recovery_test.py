@@ -8,7 +8,7 @@ from hub_fixture import SHELL, HubTestCase
 
 class InterruptedUpdate(HubTestCase):
     def write(self, path, text):
-        with open(path, 'w') as f:
+        with open(path, 'w', newline='') as f:   # Hub 寫的檔案固定用 LF
             f.write(text)
 
     def test_install_steps(self):
