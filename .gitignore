@@ -32,3 +32,6 @@ build/
 .idea/
 Thumbs.db
 desktop.ini
+
+# Python 快取
+__pycache__/
