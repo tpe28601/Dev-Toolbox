@@ -229,22 +229,50 @@ function Save-HubSettings($obj) {
     Move-Item -LiteralPath $tmp -Destination $script:SettingsFile -Force
 }
 
-# 每個 python 執行檔的版本檢查結果快取 5 分鐘（以路徑＋檔案修改時間為鍵），設定頁不用每次都等 python 啟動；
-# 使用者按「檢查」或儲存路徑時用 -Fresh 重新檢查。
-$script:PythonVersionCache = @{}
-function Get-PythonVersion([string]$Exe, [switch]$Fresh) {
-    # 執行 python 取版本；3 秒逾時。回傳 @{ ok; version; message }
-    if (-not $Exe) { return @{ ok = $false; version = ''; message = '沒有路徑' } }
-    if (-not (Test-Path -LiteralPath $Exe -PathType Leaf)) { return @{ ok = $false; version = ''; message = '檔案不存在' } }
-    $key = $Exe.ToLowerInvariant() + '|' + ([IO.File]::GetLastWriteTimeUtc($Exe).Ticks)
-    $hit = $script:PythonVersionCache[$key]
-    if (-not $Fresh -and $hit -and $hit.At -gt (Get-Date).AddMinutes(-5)) { return $hit.Result }
-    $result = Invoke-PythonVersionProbe $Exe
-    $script:PythonVersionCache[$key] = @{ At = Get-Date; Result = $result }
-    return $result
+# 套用設定頁送來的項目。pythonPath 要先確認能用
+function Update-HubSettings($b) {
+    $cur = Get-HubSettings
+    if ($null -ne $b.pythonPath) { $cur.pythonPath = ([string]$b.pythonPath).Trim().Trim('"') }
+    if ($null -ne $b.keepTools) {
+        if ($b.keepTools -isnot [bool]) { throw @{ code = 'BAD_ARGS'; message = 'keepTools 只能是 true 或 false' } }
+        $cur.keepTools = $b.keepTools
+    }
+    if ($null -ne $b.showKit) {
+        if ($b.showKit -isnot [bool]) { throw @{ code = 'BAD_ARGS'; message = 'showKit 只能是 true 或 false' } }
+        $cur.showKit = $b.showKit
+    }
+    if ($null -ne $b.appWindow) {
+        if ($b.appWindow -isnot [bool]) { throw @{ code = 'BAD_ARGS'; message = 'appWindow 只能是 true 或 false' } }
+        $cur.appWindow = $b.appWindow
+    }
+    if ($null -ne $b.notify) {
+        if ($b.notify -isnot [bool]) { throw @{ code = 'BAD_ARGS'; message = 'notify 只能是 true 或 false' } }
+        $cur.notify = $b.notify
+    }
+    if ($null -ne $b.look) {
+        $look = ConvertTo-HubLook $b.look
+        if (-not $look) { throw @{ code = 'BAD_ARGS'; message = '外觀設定不正確' } }
+        $cur.look = $look
+    }
+    if ($null -ne $b.autoStart) {
+        if ($b.autoStart -isnot [bool]) { throw @{ code = 'BAD_ARGS'; message = 'autoStart 只能是 true 或 false' } }
+        Set-AutoStart $b.autoStart
+    }
+    Save-HubSettings $cur
 }
 
-function Invoke-PythonVersionProbe([string]$Exe) {
+# 檢查 python 版本：啟動後不等它，由主迴圈的 Step-PythonChecks 收結果。回傳的檢查有 Result 才算完成：@{ ok; version; message }
+# 結果快取 5 分鐘（以路徑＋檔案修改時間為鍵），設定頁不用每次都等 python 啟動；使用者按「檢查」或儲存路徑時用 -Fresh 重新檢查。
+$script:PythonVersionCache = @{}   # 鍵 → 完成的檢查
+$script:PythonChecks = @{}         # 鍵 → 進行中的檢查
+function Start-PythonCheck([string]$Exe, [switch]$Fresh) {
+    if (-not $Exe) { return @{ Result = @{ ok = $false; version = ''; message = '沒有路徑' } } }
+    if (-not (Test-Path -LiteralPath $Exe -PathType Leaf)) { return @{ Result = @{ ok = $false; version = ''; message = '檔案不存在' } } }
+    $key = $Exe.ToLowerInvariant() + '|' + ([IO.File]::GetLastWriteTimeUtc($Exe).Ticks)
+    if ($script:PythonChecks.ContainsKey($key)) { return $script:PythonChecks[$key] }
+    $hit = $script:PythonVersionCache[$key]
+    if (-not $Fresh -and $hit -and $hit.At -gt (Get-Date).AddMinutes(-5)) { return $hit }
+    $check = @{ Result = $null; At = Get-Date }
     try {
         $psi = New-Object System.Diagnostics.ProcessStartInfo
         $psi.FileName = $Exe
@@ -253,11 +281,34 @@ function Invoke-PythonVersionProbe([string]$Exe) {
         $psi.RedirectStandardOutput = $true
         $psi.RedirectStandardError = $true
         $psi.CreateNoWindow = $true
-        $p = [System.Diagnostics.Process]::Start($psi)
-        $outTask = $p.StandardOutput.ReadToEndAsync()
-        if (-not $p.WaitForExit(3000)) { try { $p.Kill() } catch { }; return @{ ok = $false; version = ''; message = '執行逾時' } }
-        $v = ([string]$outTask.Result).Trim()
-        if ($p.ExitCode -ne 0 -or $v -notmatch '^(\d+)\.(\d+)\.(\d+)$') { return @{ ok = $false; version = ''; message = "無法執行（exit $($p.ExitCode)）" } }
+        $check.Proc = [System.Diagnostics.Process]::Start($psi)
+        [void]$check.Proc.StandardError.ReadToEndAsync()
+        $check.Output = $check.Proc.StandardOutput.ReadToEndAsync()
+        $check.Deadline = (Get-Date).AddSeconds(3)
+        $script:PythonChecks[$key] = $check
+    } catch { $check.Result = @{ ok = $false; version = ''; message = "無法執行：$($_.Exception.Message)" } }
+    return $check
+}
+
+# 主迴圈每一輪呼叫一次
+function Step-PythonChecks {
+    foreach ($key in @($script:PythonChecks.Keys)) {
+        $c = $script:PythonChecks[$key]
+        $late = (Get-Date) -gt $c.Deadline
+        if (-not $late -and -not ($c.Proc.HasExited -and $c.Output.IsCompleted)) { continue }
+        $script:PythonChecks.Remove($key)
+        $c.Result = Read-PythonCheck $c
+        $c.At = Get-Date
+        $c.Proc.Dispose()
+        $script:PythonVersionCache[$key] = $c
+    }
+}
+
+function Read-PythonCheck($Check) {
+    try {
+        if (-not $Check.Proc.HasExited) { try { $Check.Proc.Kill() } catch { }; return @{ ok = $false; version = ''; message = '執行逾時' } }
+        $v = if ($Check.Output.IsCompleted) { ([string]$Check.Output.Result).Trim() } else { '' }
+        if ($Check.Proc.ExitCode -ne 0 -or $v -notmatch '^(\d+)\.(\d+)\.(\d+)$') { return @{ ok = $false; version = ''; message = "無法執行（exit $($Check.Proc.ExitCode)）" } }
         $major = [int]$matches[1]; $minor = [int]$matches[2]
         if ($major -lt 3 -or ($major -eq 3 -and $minor -lt 11)) { return @{ ok = $false; version = $v; message = "版本 $v 太舊，需要 3.11 以上" } }
         return @{ ok = $true; version = $v; message = '' }
@@ -300,22 +351,26 @@ function Resolve-PythonExe([string]$ToolDir) {
     return $null
 }
 
-function Find-CompatibleToolPython([string]$Id, [string]$Abi, [string]$Store) {
-    if ((Split-Path -Leaf $Store) -eq 'updates') {
-        foreach ($candidate in @(Get-SharedPythonCandidates $Store)) {
-            $exe = Get-CompatibleToolPython $candidate $Id '' $Abi
-            if ($exe) { return $exe }
+# 輕量版可以使用的 python，依優先順序
+function Get-ToolPythonPaths([string]$Store) {
+    if ((Split-Path -Leaf $Store) -eq 'updates') { return @(Get-SharedPythonCandidates $Store) }
+    return @(@(Get-PythonCandidates $null | Where-Object found | ForEach-Object path) + @(Get-SharedPythonCandidates))
+}
+
+# 從 Releases 挑出要安裝的套件。要執行 python 才知道能不能用輕量版（一個最多 3 秒），所以在背景做
+function Start-ReleaseSelect($Tool, [string]$Repo, $Releases, [string]$Store) {
+    return (Start-HubTask {
+        param($dir, $manifests, $paths, $tool, $repo, $hubVersion, $releases)
+        . (Join-Path $dir 'Tool-Updates.ps1')
+        $script:ToolManifestCache = $manifests
+        Select-ToolRelease $tool $repo $hubVersion $releases -LocalPython {
+            param($id, $abi)
+            foreach ($path in $paths) {
+                $exe = Get-CompatibleToolPython $path $id '' $abi
+                if ($exe) { return $exe }
+            }
         }
-        return
-    }
-    foreach ($candidate in @(Get-PythonCandidates $null | Where-Object found)) {
-        $exe = Get-CompatibleToolPython $candidate.path $Id '' $Abi
-        if ($exe) { return $exe }
-    }
-    foreach ($candidate in @(Get-SharedPythonCandidates)) {
-        $exe = Get-CompatibleToolPython $candidate $Id '' $Abi
-        if ($exe) { return $exe }
-    }
+    } @($PSScriptRoot, $script:ToolManifestCache.Clone(), @(Get-ToolPythonPaths $Store), $Tool, $Repo, [string]$script:HubManifest.version, @($Releases)))
 }
 
 function Invoke-ToolHttp([string]$Url, [string]$Method, [int]$TimeoutMs) {
@@ -390,8 +445,67 @@ function Read-LogTail([string]$Path) {
     return $text.TrimStart([char]0xFEFF)
 }
 
-function Get-ToolStatus($t) {
-    # 執行中資訊：優先看 Hub 自己spawn 的行程，再探測預設 port 上是否有現成服務。
+# 對工具送出要求，不等回應。用 Step-ToolRequest 收結果；放著不收也沒關係
+Add-Type -AssemblyName System.Net.Http
+$script:ToolClient = & {
+    $handler = New-Object System.Net.Http.HttpClientHandler
+    $handler.UseProxy = $false
+    $handler.AllowAutoRedirect = $false
+    $client = New-Object System.Net.Http.HttpClient($handler)
+    $client.DefaultRequestHeaders.ExpectContinue = $false
+    $client
+}
+function Start-ToolRequest([string]$Url, [string]$Method, [int]$TimeoutMs, [switch]$HeadersOnly) {
+    $req = New-Object System.Net.Http.HttpRequestMessage((New-Object System.Net.Http.HttpMethod($Method)), $Url)
+    if ($Method -eq 'POST') {
+        $req.Headers.Add('X-Toolbox-Request', '1')
+        $req.Content = New-Object System.Net.Http.StringContent('{}', [Text.Encoding]::UTF8, 'application/json')
+    }
+    $cancel = New-Object System.Threading.CancellationTokenSource($TimeoutMs)
+    $read = if ($HeadersOnly) { [System.Net.Http.HttpCompletionOption]::ResponseHeadersRead } else { [System.Net.Http.HttpCompletionOption]::ResponseContentRead }
+    return @{ Task = $script:ToolClient.SendAsync($req, $read, $cancel.Token); Cancel = $cancel; Deadline = (Get-Date).AddMilliseconds($TimeoutMs) }
+}
+
+# 還在等回傳 $null；完成回傳 @{ response }，連不上或逾時時 response 是 $null。回應用完要 Dispose
+function Step-ToolRequest($Request) {
+    if ($Request.Task.Status -eq 'RanToCompletion') { return @{ response = $Request.Task.Result } }
+    if ($Request.Task.IsCompleted) { return @{ response = $null } }
+    if ((Get-Date) -lt $Request.Deadline) { return $null }
+    $Request.Cancel.Cancel()
+    return @{ response = $null }
+}
+
+# 預設 port 有人在聽、但不是 Hub 啟動的工具：同時問它們是不是這個工具。沒有要問的時回傳空的 hashtable
+function Start-ToolProbes($Tools) {
+    $probes = @{}
+    foreach ($t in $Tools) {
+        if ($script:ToolProcs.ContainsKey($t.Id) -or -not $t.Installed -or -not $t.Manifest.web) { continue }
+        $dp = [int]$t.Manifest.web.defaultPort
+        if (Test-PortFree $dp) { continue }
+        $probes[$t.Id] = Start-ToolRequest "http://127.0.0.1:$dp$($t.Manifest.web.health)" 'GET' 400
+    }
+    return $probes
+}
+
+# 還在等回傳 $null；全部問完回傳 工具 id → health
+function Step-ToolProbes($Probes) {
+    $done = @{}
+    foreach ($id in $Probes.Keys) {
+        $r = Step-ToolRequest $Probes[$id]
+        if ($null -eq $r) { return $null }
+        $done[$id] = $r.response
+    }
+    $health = @{}
+    foreach ($id in $done.Keys) {
+        if (-not $done[$id]) { continue }
+        try { $health[$id] = $done[$id].Content.ReadAsStringAsync().Result | ConvertFrom-Json } catch { } finally { $done[$id].Dispose() }
+    }
+    return $health
+}
+
+function Get-ToolStatus($t, $Health) {
+    # 執行中資訊：優先看 Hub 自己spawn 的行程，再看預設 port 上是否有現成服務。
+    # $Health：Step-ToolProbes 問到的結果；沒有給就當場問（最多 0.4 秒，只有使用者操作或安裝步驟才這樣用）
     if ($script:ToolProcs.ContainsKey($t.Id)) {
         $e = $script:ToolProcs[$t.Id]
         if (-not (Test-ToolAlive $t.Id)) { return $null }
@@ -400,7 +514,7 @@ function Get-ToolStatus($t) {
     if ($t.Installed -and $t.Manifest.web) {
         $dp = [int]$t.Manifest.web.defaultPort
         if (-not (Test-PortFree $dp)) {
-            $h = Invoke-ToolHttp "http://127.0.0.1:$dp$($t.Manifest.web.health)" 'GET' 400
+            $h = if ($Health) { $Health[$t.Id] } else { Invoke-ToolHttp "http://127.0.0.1:$dp$($t.Manifest.web.health)" 'GET' 400 }
             if ($h -and $h.ok -and [string]$h.id -eq $t.Id) {
                 return [pscustomobject]@{ port = $dp; url = "http://127.0.0.1:$dp"; pid = [int]$h.pid; managed = $false }
             }
@@ -483,31 +597,50 @@ function Start-ToolBegin([string]$Id) {
     $savedPython = Read-InstalledToolPython $t.Dir
     $dependencies = Join-Path $t.Dir 'runtime-deps'
     if (-not [IO.Directory]::Exists($dependencies)) { $dependencies = '' }
-    if ($savedPython -and -not (Get-CompatibleToolPython $savedPython $Id $dependencies)) {
-        throw @{ code = 'ENV_MISSING'; message = '此工具的輕量版需要相容的本機 Python。請檢查 Python 環境。' }
-    }
+    $st = @{ Done = $false; Id = $Id; Check = $null; Proc = $null; Exe = $exe; Arguments = $argList; Dir = $t.Dir; Python = $savedPython; Dependencies = $dependencies
+        OutFile = $outFile; ErrFile = $errFile; Deadline = $null; Keep = $keep; Origin = $hubOrigin }
+    if ($savedPython) {
+        # 輕量版：先確認它用的 Python 還能用。要執行 python（最多 3 秒），所以在背景做，由 Step-ToolStart 接著啟動
+        $st.Check = Start-HubTask {
+            param($dir, $exe, $id, $dependencies)
+            . (Join-Path $dir 'Tool-Updates.ps1')
+            [bool](Get-CompatibleToolPython $exe $id $dependencies)
+        } @($PSScriptRoot, $savedPython, $Id, $dependencies)
+    } else { Start-ToolProcess $st }
+    $script:ToolStarting[$Id] = $true
+    return $st
+}
+
+function Start-ToolProcess($St) {
     $previousPython = $env:DEVTOOLBOX_PYTHON
     $previousPythonPath = $env:PYTHONPATH
     try {
-        if ($savedPython) { $env:DEVTOOLBOX_PYTHON = $savedPython }
-        if ($dependencies) { $env:PYTHONPATH = $dependencies }
-        $toolProc = Start-Process -FilePath $exe -ArgumentList $argList -WorkingDirectory $t.Dir `
+        if ($St.Python) { $env:DEVTOOLBOX_PYTHON = $St.Python }
+        if ($St.Dependencies) { $env:PYTHONPATH = $St.Dependencies }
+        $St.Proc = Start-Process -FilePath $St.Exe -ArgumentList $St.Arguments -WorkingDirectory $St.Dir `
             -WindowStyle Hidden -PassThru `
-            -RedirectStandardOutput $outFile -RedirectStandardError $errFile
+            -RedirectStandardOutput $St.OutFile -RedirectStandardError $St.ErrFile
     } finally { $env:DEVTOOLBOX_PYTHON = $previousPython; $env:PYTHONPATH = $previousPythonPath }
-    if (-not $toolProc) { throw @{ code = 'START_FAILED'; message = "無法啟動 $Id" } }
-    $null = $toolProc.Handle   # 先取得 handle，結束後才讀得到 ExitCode
-    $script:ToolCrashes.Remove($Id)
-
+    if (-not $St.Proc) { throw @{ code = 'START_FAILED'; message = "無法啟動 $($St.Id)" } }
+    $null = $St.Proc.Handle   # 先取得 handle，結束後才讀得到 ExitCode
+    $script:ToolCrashes.Remove($St.Id)
     # 等 READY 行（寫入 logfile）；工具啟動通常 <5 秒，給 30 秒上限
-    $script:ToolStarting[$Id] = $true
-    return @{ Done = $false; Id = $Id; Proc = $toolProc; OutFile = $outFile; ErrFile = $errFile; Deadline = (Get-Date).AddSeconds(30); Keep = $keep; Origin = $hubOrigin }
+    $St.Deadline = (Get-Date).AddSeconds(30)
 }
 
 # 檢查一次啟動狀態：完成回傳結果物件、失敗 throw、還在等回傳 $null
 function Step-ToolStart($St) {
-    $Id = $St.Id; $toolProc = $St.Proc; $outFile = $St.OutFile; $errFile = $St.ErrFile
+    $Id = $St.Id; $outFile = $St.OutFile; $errFile = $St.ErrFile
     try {
+        if ($St.Check) {
+            $r = Step-HubTask $St.Check
+            if ($null -eq $r) { return $null }
+            $St.Check = $null
+            if (-not $r.Data[-1]) { throw @{ code = 'ENV_MISSING'; message = '此工具的輕量版需要相容的本機 Python。請檢查 Python 環境。' } }
+            Start-ToolProcess $St
+            return $null
+        }
+        $toolProc = $St.Proc
         if (Test-Path -LiteralPath $outFile) {
             # 子行程的 stdout 檔句柄帶 Write 存取，必須用 FileShare.ReadWrite 開，否則 ReadAllText 必然 SharingViolation
             $txt = ''
@@ -557,8 +690,8 @@ function Stop-ToolBegin([string]$Id) {
     $e = $script:ToolProcs[$Id]
     $e.Stopping = $true   # 使用者要它停的，不算意外結束
     # 優先請服務自己乾淨關機（TOOL-SPEC POST /api/shutdown），5 秒後還在就殺整棵樹
-    $r = Invoke-ToolHttp "$($e.Url)/api/shutdown" 'POST' 1500
-    return @{ Id = $Id; Entry = $e; Asked = [bool]($r -and $r.ok); Deadline = (Get-Date).AddSeconds(5) }
+    [void](Start-ToolRequest "$($e.Url)/api/shutdown" 'POST' 5000)
+    return @{ Id = $Id; Entry = $e; Deadline = (Get-Date).AddSeconds(5) }
 }
 
 # 外部啟動（不是 Hub 開的）工具：先請它自己關閉（POST /api/shutdown）；5 秒後還在聽 port，
@@ -571,9 +704,8 @@ function Stop-ExternalToolBegin([string]$Id) {
     if (-not $t) { throw @{ code = 'TOOL_NOT_FOUND'; message = "找不到工具：$Id" } }
     $st = Get-ToolStatus $t
     if (-not $st) { throw @{ code = 'NOT_RUNNING'; message = "$($t.Name) 沒有在執行" } }
-    $r = Invoke-ToolHttp "$($st.url)/api/shutdown" 'POST' 1500
-    return @{ Id = $Id; External = $true; Tool = $t; Port = [int]$st.port; HealthPid = [int]$st.pid;
-        Asked = [bool]($r -and $r.ok); Deadline = (Get-Date).AddSeconds(5) }
+    [void](Start-ToolRequest "$($st.url)/api/shutdown" 'POST' 5000)
+    return @{ Id = $Id; External = $true; Tool = $t; Port = [int]$st.port; HealthPid = [int]$st.pid; Deadline = (Get-Date).AddSeconds(5) }
 }
 
 function Step-ExternalToolStop($St) {
@@ -730,8 +862,8 @@ function Get-RuntimeDetail($t) {
     if (-not $first) { return 'Python（未找到直譯器）' }
     $vkey = "ver|$($first.source)|$($first.path)"
     if (-not $script:RuntimeDetailCache.ContainsKey($vkey)) {
-        $v = Get-PythonVersion $first.path
-        $script:RuntimeDetailCache[$vkey] = if ($v.ok) { $v.version } else { '' }
+        $v = (Start-PythonCheck $first.path).Result   # 還沒查到時先不顯示版本，下次輪詢再補
+        if ($v) { $script:RuntimeDetailCache[$vkey] = if ($v.ok) { $v.version } else { '' } }
     }
     $ver = [string]$script:RuntimeDetailCache[$vkey]
     $tag = switch ($first.source) {
@@ -926,13 +1058,32 @@ function Get-ToolUiKitVersion($t) {
     return Get-UiKitVersion (Join-Path (Join-Path $t.Dir $rel) 'ui-kit.css')
 }
 
-function Get-ToolsView {
+# 回應工具清單。有工具可能在 Hub 外執行時，先在背景問完再回應
+function Send-ToolsView($ctx, [hashtable]$Reply) {
+    $tools = @(Get-Tools)
+    $probes = Start-ToolProbes $tools
+    if (-not $probes.Count) {
+        $Reply.tools = Get-ToolsView $tools @{}
+        Send-JsonRaw $ctx ([pscustomobject]$Reply)
+        return
+    }
+    $ctx.Deferred = @{ State = @{ Probes = $probes; Reply = $Reply }; Poll = {
+        param($s, $c)
+        $health = Step-ToolProbes $s.Probes
+        if ($null -eq $health) { return $false }
+        $s.Reply.tools = Get-ToolsView @(Get-Tools) $health   # 等待期間清單可能變了，重新讀
+        Send-JsonRaw $c ([pscustomobject]$s.Reply)
+        return $true
+    } }
+}
+
+function Get-ToolsView($Tools, [hashtable]$Health) {
     $out = @()
     $external = @{}
-    foreach ($t in @(Get-Tools)) {
+    foreach ($t in $Tools) {
         $running = $null
         $local = $t.Installed -and $t.Source -ne 'link'
-        if ($local) { $running = Get-ToolStatus $t }
+        if ($local) { $running = Get-ToolStatus $t $Health }
         if ($running -and -not $running.managed) { $external[$t.Id] = $running.url }
         $dataPath = $null
         if ($t.Source -in 'catalog','managed','bundled') { $dataPath = Get-OfficialToolDataPath $t.Id }
@@ -1128,6 +1279,7 @@ function Test-RequestAllowed($req) {
 
 # ---------------- API 路由 ----------------
 function Get-UpdatableTool([string]$Id) {
+    Assert-ToolNotRemoving $Id
     if ($Id -ceq 'dev-toolbox') {
         return [pscustomobject]@{ Id = $Id; Version = [string]$script:HubManifest.version; Dir = $HubRoot; Name = 'Hub' }
     }
@@ -1151,6 +1303,35 @@ function Get-ToolVersionBlock($Tool, [string]$Version) {
     return ''
 }
 
+# 刪除工具的資料夾：檔案可能很多，在背景做。期間不能啟動、安裝或移除這個工具（Assert-ToolNotRemoving）
+$script:ToolRemoving = @{}
+function Start-ToolRemoval([string]$Root, [string]$Id, [switch]$Uninstall) {
+    $script:ToolRemoving[$Id] = $true
+    return @{ Id = $Id; Uninstall = [bool]$Uninstall; Task = (Start-HubTask {
+        param($dir, $root, $id)
+        foreach ($f in 'Tool-Updates.ps1', 'Tool-Library.ps1') { . (Join-Path $dir $f) }
+        Remove-HubDirectory $root $id
+    } @($PSScriptRoot, $Root, $Id)) }
+}
+
+function Step-ToolRemoval($St) {
+    try { if ($null -eq (Step-HubTask $St.Task)) { return $false } }
+    catch { $script:ToolRemoving.Remove($St.Id); throw }
+    $script:ToolRemoving.Remove($St.Id)
+    if ($St.Uninstall) {
+        $script:ToolUpdateOffers.Remove($St.Id)
+        $library = Get-ToolLibrary
+        $library.hidden = @($library.hidden | Where-Object { $_ -cne $St.Id })
+        Save-ToolLibrary $library
+    }
+    return $true
+}
+
+function Assert-ToolNotRemoving([string]$Id) {
+    if ($script:ToolRemoving.ContainsKey($Id)) { throw @{ code = 'TOOL_BUSY'; message = '正在刪除這個工具的檔案，請等它完成。' } }
+}
+
+# 解除安裝和清除資料會回傳還在進行的刪除（Step-ToolRemoval），其他操作當場做完
 function Update-ToolLibrary($Body) {
     $library = Get-ToolLibrary
     $id = [string]$Body.id
@@ -1230,9 +1411,7 @@ function Update-ToolLibrary($Body) {
             if ($Body.confirm -isnot [bool] -or -not $Body.confirm -or $tool.Source -ne 'managed') { throw '只能解除安裝由 Hub 下載的工具。' }
             Assert-ToolIdle $id
             if (Get-ToolStatus $tool) { throw '請先關閉工具，再解除安裝。' }
-            Remove-HubDirectory $ToolUpdateStore $id
-            $script:ToolUpdateOffers.Remove($id)
-            $library.hidden = @($library.hidden | Where-Object { $_ -cne $id })
+            return (Start-ToolRemoval $ToolUpdateStore $id -Uninstall)
         }
         'clearData' {
             if ($Body.confirm -isnot [bool] -or -not $Body.confirm -or $tool.Source -notin 'catalog','managed','bundled' -or -not (Get-OfficialToolDataPath $id)) {
@@ -1247,8 +1426,7 @@ function Update-ToolLibrary($Body) {
             }
             Assert-ToolIdle $id
             if (Get-ToolStatus $tool) { throw '請先關閉工具，再清除資料。' }
-            Remove-HubDirectory (Get-ToolDataRoot) $id
-            return
+            return (Start-ToolRemoval (Get-ToolDataRoot) $id)
         }
         default { throw '不支援的工具管理操作。' }
     }
@@ -1315,6 +1493,20 @@ function Step-FolderPicker($St) {
 function Stop-FolderPicker {
     $st = $script:FolderPicker
     if ($st) { try { if (-not $st.Proc.HasExited) { $st.Proc.Kill() } } catch { } }
+}
+
+# ---------------- 背景工作 ----------------
+# 會花時間的事（執行 python、刪除檔案）放到另一個 runspace，用 Step-HubTask 收結果：
+# 還在跑回傳 $null，完成回傳 @{ Data = 輸出 }，失敗擲出最裡面的錯誤訊息
+function Start-HubTask([scriptblock]$Script, [object[]]$Arguments) {
+    $ps = [PowerShell]::Create()
+    [void]$ps.AddScript("`$ErrorActionPreference = 'Stop'; & { $Script } @args")
+    foreach ($a in $Arguments) { [void]$ps.AddArgument($a) }
+    return @{ PS = $ps; Async = $ps.BeginInvoke() }
+}
+
+function Step-HubTask($Job) {
+    try { return (Step-BackgroundRest $Job) } catch { throw (Get-ErrorMessage $_) }
 }
 
 # ---------------- 背景網路請求（檢查更新時不卡住 Hub） ----------------
@@ -1658,11 +1850,13 @@ function Test-ToolSwitching([string]$Id) {
     return ((Test-UpdateRunning) -and $script:UpdateJob.Tool.Id -ceq $Id -and $script:UpdateJob.Link.stage -eq 'install')
 }
 function Assert-ToolNotSwitching([string]$Id) {
+    Assert-ToolNotRemoving $Id
     if (Test-ToolSwitching $Id) { throw @{ code = 'UPDATE_BUSY'; message = '這個工具正在安裝或切換版本，請等它完成。' } }
 }
 
 # 移除、解除安裝、清資料：從開始下載到裝完、排在全部更新裡、或正在啟動時都不行
 function Assert-ToolIdle([string]$Id) {
+    Assert-ToolNotRemoving $Id
     if ((Test-UpdateRunning) -and $script:UpdateJob.Tool.Id -ceq $Id) { throw @{ code = 'UPDATE_BUSY'; message = '這個工具正在下載或安裝，請等它完成。' } }
     if ((Test-UpdateQueueRunning) -and @($script:UpdateQueue.Rows | Where-Object { $_.id -ceq $Id -and $_.state -in 'wait', 'check', 'run' }).Count) {
         throw @{ code = 'UPDATE_BUSY'; message = '這個工具排在安裝或更新清單裡，請等它完成。' }
@@ -1782,19 +1976,16 @@ function Step-PendingResponses {
 }
 
 
-# 工具頁能不能嵌進 Hub：讀工具首頁的 X-Frame-Options 與 CSP frame-ancestors。
+# 工具頁能不能嵌進 Hub：看工具首頁的 X-Frame-Options 與 CSP frame-ancestors。
 # 嵌入被擋時瀏覽器只會顯示一個禁止圖示，Hub 先問過就能顯示原因與替代做法。
-function Test-ToolEmbeddable([string]$Url) {
+function Test-ToolEmbeddable($Response) {
     $hub = "http://127.0.0.1:$Port"
-    try {
-        $rq = [System.Net.HttpWebRequest]::Create("$Url/")
-        $rq.Method = 'GET'; $rq.Timeout = 1500; $rq.ReadWriteTimeout = 1500; $rq.Proxy = $null; $rq.AllowAutoRedirect = $false
-        $resp = $rq.GetResponse()
-        try {
-            $xfo = [string]$resp.Headers['X-Frame-Options']
-            $csp = [string]$resp.Headers['Content-Security-Policy']
-        } finally { $resp.Close() }
-    } catch { return @{ embeddable = $true; reason = '' } }   # 讀不到就不阻擋，交給 iframe 自己載入
+    if (-not $Response) { return @{ embeddable = $true; reason = '' } }   # 讀不到就不阻擋，交給 iframe 自己載入
+    $xfo = ''; $csp = ''
+    foreach ($h in $Response.Headers) {
+        if ($h.Key -eq 'X-Frame-Options') { $xfo = @($h.Value) -join ',' }
+        elseif ($h.Key -eq 'Content-Security-Policy') { $csp = @($h.Value) -join ',' }
+    }
     if ($xfo -match '(?i)deny|sameorigin') { return @{ embeddable = $false; reason = "工具回應 X-Frame-Options: $xfo，不允許被其他頁面嵌入。" } }
     if ($csp -match '(?i)frame-ancestors\s+([^;]*)') {
         $allowed = @($Matches[1].Trim() -split '\s+')
@@ -1808,6 +1999,20 @@ function Test-ToolEmbeddable([string]$Url) {
         }
     }
     return @{ embeddable = $true; reason = '' }
+}
+
+# 檢查更新的結果：記下可以安裝的套件（10 分鐘內有效）並回應頁面
+function Send-UpdateOffer($ctx, $t, $offer) {
+    $update = $null
+    if ($offer) {
+        $script:ToolUpdateOffers[$t.Id] = @{ offer = $offer; current = $t.Version; expires = (Get-Date).AddMinutes(10) }
+        $update = @{ version = $offer.version; notes = $offer.notes; variant = $offer.variant; size = $offer.size; page = $offer.page }
+    }
+    $message = if (-not $offer -and $t.Source -eq 'catalog' -and $t.Id -in $script:PortablePythonToolIds) {
+        '目前沒有相容的安裝套件。輕量版需要 Python 3.11 以上及工具所需的相依套件；也可以等待發布內附 Python 的完整版。'
+    }
+    Send-JsonRaw $ctx @{ ok = $true; update = $update; message = [string]$message; status = $(if ($update) { 'available' } else { 'latest' })
+        current = [string]$t.Version; runFrom = $(if ($t.Id -ceq 'dev-toolbox') { $script:HubRunFrom } else { $null }) }
 }
 
 function Route-Request($req, $ctx) {
@@ -1839,7 +2044,7 @@ function Route-Request($req, $ctx) {
                     if (((Get-Date) - $script:FocusTool.At).TotalSeconds -lt 15) { $focus = $script:FocusTool.Id }
                     $script:FocusTool = $null
                 }
-                Send-JsonRaw $ctx ([pscustomobject]@{ ok = $true; tools = (Get-ToolsView); focus = $focus })
+                Send-ToolsView $ctx @{ ok = $true; focus = $focus }
                 return
             }
             '/api/settings' {
@@ -1889,18 +2094,24 @@ function Route-Request($req, $ctx) {
             }
             '/api/python' {
                 # 全域來源（不含各工具 .venv）＋每個 Python 工具實際會用哪一個
-                $srcList = @()
-                foreach ($c in @(Get-PythonCandidates $null)) {
-                    $v = if ($c.found) { Get-PythonVersion $c.path } else { @{ ok = $false; version = ''; message = '' } }
-                    $srcList += [pscustomobject]@{ source = $c.source; label = $c.label; path = $c.path; found = $c.found; version = $v.version; usable = [bool]$v.ok; message = $v.message }
-                }
-                $perTool = @()
-                foreach ($t in @(Get-Tools)) {
-                    if (-not $t.Installed -or [string]$t.Manifest.runtime.kind -ne 'python') { continue }
-                    $first = @(Get-PythonCandidates $t.Dir | Where-Object { $_.found }) | Select-Object -First 1
-                    $perTool += [pscustomobject]@{ id = $t.Id; name = $t.Name; source = $(if ($first) { $first.source } else { '' }); path = $(if ($first) { $first.path } else { '' }) }
-                }
-                Send-JsonRaw $ctx ([pscustomobject]@{ ok = $true; sources = $srcList; tools = $perTool })
+                $rows = @(foreach ($c in @(Get-PythonCandidates $null)) {
+                    @{ Source = $c; Check = $(if ($c.found) { Start-PythonCheck $c.path } else { @{ Result = @{ ok = $false; version = ''; message = '' } } }) }
+                })
+                $ctx.Deferred = @{ State = $rows; Poll = {
+                    param($rows, $c)
+                    if (@($rows | Where-Object { -not $_.Check.Result }).Count) { return $false }
+                    $srcList = @(foreach ($r in $rows) {
+                        $s = $r.Source; $v = $r.Check.Result
+                        [pscustomobject]@{ source = $s.source; label = $s.label; path = $s.path; found = $s.found; version = $v.version; usable = [bool]$v.ok; message = $v.message }
+                    })
+                    $perTool = @(foreach ($t in @(Get-Tools)) {
+                        if (-not $t.Installed -or [string]$t.Manifest.runtime.kind -ne 'python') { continue }
+                        $first = @(Get-PythonCandidates $t.Dir | Where-Object { $_.found }) | Select-Object -First 1
+                        [pscustomobject]@{ id = $t.Id; name = $t.Name; source = $(if ($first) { $first.source } else { '' }); path = $(if ($first) { $first.path } else { '' }) }
+                    })
+                    Send-JsonRaw $c ([pscustomobject]@{ ok = $true; sources = $srcList; tools = $perTool })
+                    return $true
+                } }
                 return
             }
             default {
@@ -1923,6 +2134,7 @@ function Route-Request($req, $ctx) {
             if ($b.confirm -isnot [bool] -or -not $b.confirm) { throw @{ code = 'BAD_REQUEST'; message = '請先確認重設。' } }
             if ((Test-UpdateRunning) -or (Test-UpdateQueueRunning)) { throw @{ code = 'UPDATE_BUSY'; message = '正在下載或安裝更新，請等它完成再重設。' } }
             if ($script:ToolStarting.Count) { throw @{ code = 'ALREADY_STARTING'; message = '有工具正在啟動，請等它完成再重設。' } }
+            if ($script:ToolRemoving.Count) { throw @{ code = 'TOOL_BUSY'; message = '正在刪除工具的檔案，請等它完成再重設。' } }
             # 重設會移除匯入登記：還在執行的匯入工具會從清單消失，之後在 Hub 裡停不掉（和「移除」同樣的限制）
             $busy = @((Get-ToolLibrary).imports | Where-Object { $_ -and $script:ToolProcs.ContainsKey([string]$_.id) -and (Test-ToolAlive ([string]$_.id)) })
             if ($busy.Count) { throw @{ code = 'TOOL_RUNNING'; message = "請先停止匯入的工具再重設：$(@($busy.name) -join '、')。" } }
@@ -1958,8 +2170,18 @@ function Route-Request($req, $ctx) {
             return
         }
         '/api/tools/library' {
-            try { Update-ToolLibrary (Read-JsonBody $req) }
+            try { $removal = Update-ToolLibrary (Read-JsonBody $req) }
             catch { throw @{ code = $(if ($_.TargetObject.code) { $_.TargetObject.code } else { 'LIBRARY_ERROR' }); message = (Get-ErrorMessage $_) } }
+            if ($removal) {
+                $ctx.Deferred = @{ State = $removal; Poll = {
+                    param($s, $c)
+                    try { if (-not (Step-ToolRemoval $s)) { return $false } }
+                    catch { throw @{ code = 'LIBRARY_ERROR'; message = (Get-ErrorMessage $_) } }
+                    Send-JsonRaw $c @{ ok = $true }
+                    return $true
+                } }
+                return
+            }
             Send-JsonRaw $ctx @{ ok = $true }
             return
         }
@@ -2019,8 +2241,14 @@ function Route-Request($req, $ctx) {
             if (-not $t) { throw @{ code = 'TOOL_NOT_FOUND'; message = '找不到工具' } }
             $st = Get-ToolStatus $t
             if (-not $st) { throw @{ code = 'NOT_RUNNING'; message = '工具沒有在執行' } }
-            $r = Test-ToolEmbeddable ([string]$st.url)
-            Send-JsonRaw $ctx @{ ok = $true; embeddable = $r.embeddable; reason = $r.reason }
+            $ctx.Deferred = @{ State = (Start-ToolRequest "$($st.url)/" 'GET' 1500 -HeadersOnly); Poll = {
+                param($s, $c)
+                $answer = Step-ToolRequest $s
+                if ($null -eq $answer) { return $false }
+                try { $r = Test-ToolEmbeddable $answer.response } finally { if ($answer.response) { $answer.response.Dispose() } }
+                Send-JsonRaw $c @{ ok = $true; embeddable = $r.embeddable; reason = $r.reason }
+                return $true
+            } }
             return
         }
         '/api/tools/folder/cancel' {
@@ -2049,8 +2277,14 @@ function Route-Request($req, $ctx) {
             $blocked = -not $fresh -and $null -ne $script:GitHubBlockedUntil
             # manifest 不齊時不帶 ETag：304 不會附清單，也就不會再抓 manifest
             $job = if ($fresh -or $blocked) { $null } else { Start-ReleaseQuery "https://api.github.com/repos/$repo/releases?per_page=100" $(if ($manifest -eq 'ready') { $cache.ETag } else { '' }) 12 $t.Id ([string]$t.Version) $repo }
-            $ctx.Deferred = @{ State = @{ Tool = $t; Repo = $repo; Job = $job; List = $list }; Poll = {
+            $ctx.Deferred = @{ State = @{ Tool = $t; Repo = $repo; Job = $job; List = $list; Select = $null }; Poll = {
                 param($st, $c)
+                if ($st.Select) {
+                    $res = Step-HubTask $st.Select
+                    if ($null -eq $res) { return $false }
+                    Send-UpdateOffer $c $st.Tool ($res.Data | Select-Object -Last 1)
+                    return $true
+                }
                 # status：available（有新版）／latest（已是最新）／error（連不到 GitHub 等）；
                 # 連線失敗也回 ok:true，讓介面分得出「已是最新」和「查不到」（舊欄位 update、message 不變）
                 $sendError = {
@@ -2101,18 +2335,8 @@ function Route-Request($req, $ctx) {
                     Send-JsonRaw $c @{ ok = $true; status = 'list'; releases = $rows }
                     return $true
                 }
-                $offer = Select-ToolRelease $t $st.Repo $script:HubManifest.version $releases -LocalPython { param($id,$abi) Find-CompatibleToolPython $id $abi $store }
-                $update = $null
-                if ($offer) {
-                    $script:ToolUpdateOffers[$t.Id] = @{ offer = $offer; current = $t.Version; expires = (Get-Date).AddMinutes(10) }
-                    $update = @{ version = $offer.version; notes = $offer.notes; variant = $offer.variant; size = $offer.size; page = $offer.page }
-                }
-                $message = if (-not $offer -and $t.Source -eq 'catalog' -and $t.Id -in $script:PortablePythonToolIds) {
-                    '目前沒有相容的安裝套件。輕量版需要 Python 3.11 以上及工具所需的相依套件；也可以等待發布內附 Python 的完整版。'
-                }
-                Send-JsonRaw $c @{ ok = $true; update = $update; message = [string]$message; status = $(if ($update) { 'available' } else { 'latest' })
-                    current = [string]$t.Version; runFrom = $(if ($t.Id -ceq 'dev-toolbox') { $script:HubRunFrom } else { $null }) }
-                return $true
+                $st.Select = Start-ReleaseSelect $t $st.Repo $releases $store
+                return $false
             } }
             return
         }
@@ -2156,8 +2380,16 @@ function Route-Request($req, $ctx) {
             $url = "https://github.com/$repo/releases/download/v$text/$name"
             $asset = @($release.assets | Where-Object { $_.name -ceq $name -and $_.state -eq 'uploaded' })
             $job = if ($asset.Count -eq 1 -and $script:ToolManifestCache[$url] -isnot [pscustomobject]) { Start-ManifestFetch $asset[0] $url }
-            $ctx.Deferred = @{ State = @{ Tool = $t; Repo = $repo; Release = $release; Url = $url; Job = $job; Store = $store; Hold = $hold; Save = $save }; Poll = {
+            $ctx.Deferred = @{ State = @{ Tool = $t; Repo = $repo; Release = $release; Url = $url; Job = $job; Store = $store; Hold = $hold; Save = $save; Select = $null }; Poll = {
                 param($st, $c)
+                if ($st.Select) {
+                    $res = Step-HubTask $st.Select
+                    if ($null -eq $res) { return $false }
+                    $offer = $res.Data | Select-Object -Last 1
+                    if (-not $offer) { throw '這個版本沒有能在這台電腦安裝的套件。' }
+                    Send-JsonRaw $c @{ ok = $true; offer = (& $st.Save $offer $st.Tool $st.Hold) }
+                    return $true
+                }
                 if ($st.Job) {
                     $res = Step-BackgroundRest $st.Job
                     if ($null -eq $res) { return $false }
@@ -2169,11 +2401,8 @@ function Route-Request($req, $ctx) {
                 # 挑套件的規則和更新相同，只是把目前版本當成 0.0.0，而且只給選定的這一個 Release
                 $probe = $st.Tool.PSObject.Copy()
                 if ($probe.Version) { $probe.Version = '0.0.0' }
-                $store = $st.Store
-                $offer = Select-ToolRelease $probe $st.Repo $script:HubManifest.version @($st.Release) -LocalPython { param($id,$abi) Find-CompatibleToolPython $id $abi $store }
-                if (-not $offer) { throw '這個版本沒有能在這台電腦安裝的套件。' }
-                Send-JsonRaw $c @{ ok = $true; offer = (& $st.Save $offer $st.Tool $st.Hold) }
-                return $true
+                $st.Select = Start-ReleaseSelect $probe $st.Repo @($st.Release) $st.Store
+                return $false
             } }
             return
         }
@@ -2235,8 +2464,9 @@ function Route-Request($req, $ctx) {
             $ctx.Deferred = @{ State = (Request-JobsFresh); Poll = {
                 param($s, $c)
                 if (-not (Test-JobsFresh $s)) { return $false }
-                Send-JsonRaw $c ([pscustomobject]@{ ok = $true; tools = (Get-ToolsView) })
-                return $true
+                $c.Deferred = $null
+                Send-ToolsView $c @{ ok = $true }
+                return (-not $c.Deferred)   # 還要問在 Hub 外執行的工具時，下一輪改等它們
             } }
             return
         }
@@ -2256,50 +2486,34 @@ function Route-Request($req, $ctx) {
         }
         '/api/settings' {
             $b = Read-JsonBody $req
-            $cur = Get-HubSettings
-            if ($null -ne $b.pythonPath) {
-                $pp = ([string]$b.pythonPath).Trim().Trim('"')
-                if ($pp) {
-                    $v = Get-PythonVersion $pp -Fresh
-                    if (-not $v.ok) { throw @{ code = 'BAD_PYTHON'; message = "這個 Python 不能用：$($v.message)" } }
-                }
-                $cur.pythonPath = $pp
+            $pp = ([string]$b.pythonPath).Trim().Trim('"')
+            if (-not $pp) {
+                Update-HubSettings $b
+                Send-JsonRaw $ctx ([pscustomobject]@{ ok = $true; settings = (Get-SettingsView) })
+                return
             }
-            if ($null -ne $b.keepTools) {
-                if ($b.keepTools -isnot [bool]) { throw @{ code = 'BAD_ARGS'; message = 'keepTools 只能是 true 或 false' } }
-                $cur.keepTools = $b.keepTools
-            }
-            if ($null -ne $b.showKit) {
-                if ($b.showKit -isnot [bool]) { throw @{ code = 'BAD_ARGS'; message = 'showKit 只能是 true 或 false' } }
-                $cur.showKit = $b.showKit
-            }
-            if ($null -ne $b.appWindow) {
-                if ($b.appWindow -isnot [bool]) { throw @{ code = 'BAD_ARGS'; message = 'appWindow 只能是 true 或 false' } }
-                $cur.appWindow = $b.appWindow
-            }
-            if ($null -ne $b.notify) {
-                if ($b.notify -isnot [bool]) { throw @{ code = 'BAD_ARGS'; message = 'notify 只能是 true 或 false' } }
-                $cur.notify = $b.notify
-            }
-            if ($null -ne $b.look) {
-                $look = ConvertTo-HubLook $b.look
-                if (-not $look) { throw @{ code = 'BAD_ARGS'; message = '外觀設定不正確' } }
-                $cur.look = $look
-            }
-            if ($null -ne $b.autoStart) {
-                if ($b.autoStart -isnot [bool]) { throw @{ code = 'BAD_ARGS'; message = 'autoStart 只能是 true 或 false' } }
-                Set-AutoStart $b.autoStart
-            }
-            Save-HubSettings $cur
-            Send-JsonRaw $ctx ([pscustomobject]@{ ok = $true; settings = (Get-SettingsView) })
+            $ctx.Deferred = @{ State = @{ Body = $b; Check = (Start-PythonCheck $pp -Fresh) }; Poll = {
+                param($s, $c)
+                $v = $s.Check.Result
+                if (-not $v) { return $false }
+                if (-not $v.ok) { throw @{ code = 'BAD_PYTHON'; message = "這個 Python 不能用：$($v.message)" } }
+                Update-HubSettings $s.Body
+                Send-JsonRaw $c ([pscustomobject]@{ ok = $true; settings = (Get-SettingsView) })
+                return $true
+            } }
             return
         }
         '/api/python/check' {
             $b = Read-JsonBody $req
             $pp = ([string]$b.path).Trim().Trim('"')
             if (-not $pp) { throw @{ code = 'BAD_ARGS'; message = '缺少 path' } }
-            $v = Get-PythonVersion $pp -Fresh
-            Send-JsonRaw $ctx ([pscustomobject]@{ ok = $true; result = [pscustomobject]@{ path = $pp; usable = [bool]$v.ok; version = $v.version; message = $v.message } })
+            $ctx.Deferred = @{ State = @{ Path = $pp; Check = (Start-PythonCheck $pp -Fresh) }; Poll = {
+                param($s, $c)
+                $v = $s.Check.Result
+                if (-not $v) { return $false }
+                Send-JsonRaw $c ([pscustomobject]@{ ok = $true; result = [pscustomobject]@{ path = $s.Path; usable = [bool]$v.ok; version = $v.version; message = $v.message } })
+                return $true
+            } }
             return
         }
         '/api/focus' {
@@ -2498,6 +2712,7 @@ try {
         Step-UpdateQueue
         Step-PortTakeOver
         Step-ToolWatch
+        Step-PythonChecks
     }
 } finally {
     $script:JobWatch.Data.stop = $true
