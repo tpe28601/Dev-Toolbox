@@ -79,23 +79,15 @@
 .hub-library-fields { display: grid; gap: 8px; margin-top: 8px; }
 .hub-library-fields[hidden] { display: none; }
 .hub-library-error { color: var(--tb-danger); }
-.hub-tool-card { position: relative; display: flex; flex-direction: column; gap: var(--tb-space-2); min-width: 0; }
+.hub-tool-card { position: relative; display: flex; flex-direction: column; gap: 10px; min-width: 0; padding: 12px 14px; }
 .hub-tool-card__top { display: flex; align-items: center; gap: 10px; min-width: 0; }
-.hub-tool-card__name { flex: 1 1 auto; min-width: 0; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.hub-tool-card__state { font-size: 20px; font-weight: 700; line-height: 1.25; }
-.hub-tool-card__sub { overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere; }
+.hub-tool-card__top > .tb-badge { flex: none; align-self: flex-start; }
+.hub-tool-card__text { flex: 1 1 auto; min-width: 0; }
+.hub-tool-card__name { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hub-tool-card__sub { overflow: hidden; display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow-wrap: anywhere; }
 #confirmText { max-height: 45vh; overflow: auto; overflow-wrap: anywhere; white-space: pre-wrap; }
-/* 快速操作小钮：平時隱藏，懸浮／鍵盤聚焦才浮現；啟動中/停止中（is-busy-acts）常駐顯示 spinner。
-   用 opacity＋pointer-events 而非 visibility：visibility:hidden 會讓钮無法被 Tab 聚焦，
-   focus-within 就永遠不會觸發（鍵盤操作失效）。 */
-.hub-tool-card__acts {
-  position: absolute; right: var(--tb-space-3); bottom: var(--tb-space-3);
-  display: flex; gap: 6px; opacity: 0; pointer-events: none; transition: opacity .15s ease;
-}
-.hub-tool-card:hover .hub-tool-card__acts,
-.hub-tool-card:focus-within .hub-tool-card__acts,
-.hub-tool-card.is-busy-acts .hub-tool-card__acts { opacity: 1; pointer-events: auto; }
-@media (prefers-reduced-motion: reduce) { .hub-tool-card__acts { transition: none; } }
+/* 操作鈕：固定在卡片底部 */
+.hub-tool-card__acts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: auto; }
 
 /* 最近的工作 */
 .hub-act-head { display: flex; align-items: center; gap: 8px; margin: var(--tb-space-5) var(--tb-space-1) var(--tb-space-2); font-weight: 600; }
@@ -214,7 +206,6 @@
 .hub-link-card { cursor: pointer; }
 .hub-link-card__mark { flex: none; display: inline-flex; color: var(--tb-muted); }
 .hub-link-card:hover .hub-link-card__mark { color: var(--tb-accent); }
-.hub-link-card__kind { font-size: var(--tb-fs-lg); }
 #dashLinks:empty { display: none; }
 
 /* 圖示挑選器 */
@@ -487,8 +478,6 @@ button.hub-about__link { border: 0; background: none; padding: 0; font: inherit;
 @media (max-width: 800px) { .hub-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); } }   /* 4 個指標排 4 或 2＋2，不排成 3＋1 */
 .hub-metrics .tb-metric__sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #dashToolsHead { margin-top: var(--tb-space-4); }
-.hub-tool-card { padding-bottom: var(--tb-space-3); }
-.hub-tool-card__acts { position: static; opacity: 1; pointer-events: auto; flex-wrap: wrap; align-items: center; margin-top: auto; padding-top: var(--tb-space-1); }
 .hub-tool-card__acts:empty { display: none; }
 .hub-tool-card__pop { margin-left: auto; }
 .hub-tool-card__acts .tb-btn > span { white-space: nowrap; }
@@ -674,8 +663,10 @@ button.hub-act-tool { cursor: pointer; }
 /* 工具啟動記錄 */
 .hub-log { height: min(420px, calc(100dvh - 260px)); margin: var(--tb-space-3) 0 0; padding: 12px 14px; overflow: auto; border-radius: var(--tb-radius); background: var(--tb-surface-2); color: var(--tb-text); font: 12px/1.55 var(--tb-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
 
-/* 查不到工具的工作狀態 */
-.hub-tool-card__sub--warn { color: var(--tb-warn); }
+/* 需要注意的說明：最多兩行，看得到原因 */
+.hub-tool-card__sub--warn { color: var(--tb-warn); -webkit-line-clamp: 2; }
+.hub-tool-card__sub--danger { color: var(--tb-danger); -webkit-line-clamp: 2; }
+.hub-tool-card.is-failed { border-color: var(--tb-danger); }
 
 /* 全部更新 */
 .hub-update-list { margin: var(--tb-space-3) 0 0; padding: 0; list-style: none; max-height: min(420px, calc(100dvh - 260px)); overflow: auto; }

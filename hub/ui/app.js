@@ -692,6 +692,18 @@ function renderDashSummary() {
   els.dashSummary.textContent = parts.join('　·　');
 }
 
+// 工具卡與網站連結卡共用的標題列：圖示、名稱與一行說明、右邊的狀態
+function cardHead(t, sub, subTone, end) {
+  const top = el('div', 'hub-tool-card__top');
+  const ic = el('span', 'tb-card__icon');
+  ic.innerHTML = toolIconHtml(t, { anim: 'pop' });
+  const text = el('div', 'hub-tool-card__text');
+  text.append(el('div', 'hub-tool-card__name', t.name),
+    el('div', 'tb-muted tb-small hub-tool-card__sub' + (subTone ? ` hub-tool-card__sub--${subTone}` : ''), sub));
+  top.append(ic, text, end);
+  return top;
+}
+
 function renderDash() {
   if (state.hubClosed) {
     els.pageDash.classList.add('is-closed');
@@ -730,37 +742,31 @@ function renderDash() {
     if (s !== 'missing') card.tabIndex = 0;
     card.setAttribute('data-tool', t.id);
 
-    const fail = startError(t);
-    const top = el('div', 'hub-tool-card__top');
-    const ic = el('span', 'tb-card__icon');
-    ic.innerHTML = toolIconHtml(t, { anim: 'pop' });
-    top.appendChild(ic);
-    top.appendChild(el('span', 'hub-tool-card__name', t.name));
-    top.appendChild(el('span', DOT[unsure(t) ? 'unsure' : s === 'stopped' && (fail || t.crash) ? 'crashed' : s] + (s === 'running' && !t.running.managed ? ' hub-dot--external' : '')));   // 右上狀態點：綠／藍 pulse／灰／紅（ui-kit tb-dot）；外部啟動為空心
+    const fail = startError(t), crashed = s === 'stopped' && !fail && t.crash;
+    let [tone, stateText] = BADGE[s];
+    let sub = t.desc || '', subTone = '';
+    if (s === 'busy') stateText = busyLabel(busy);
+    else if (s === 'missing') sub = t.error || sub;
+    else if (s === 'running') {
+      const jobs = toolJobs(t).length;
+      if (jobs) stateText = `${jobs} 個工作進行中`;
+      sub = `127.0.0.1:${t.running.port} · v${t.version}${t.running.managed ? '' : ' · 外部啟動'}`;
+      if (jobsStale(t)) { sub = jobsStale(t); subTone = 'warn'; }
+    } else if (unsure(t)) {
+      tone = 'tb-badge tb-badge--warn'; stateText = '無法確認'; sub = `port ${t.port} 上的程式沒有回應`; subTone = 'warn';
+    } else if (fail) {
+      tone = 'tb-badge tb-badge--danger'; stateText = '啟動失敗'; sub = `${clockText(fail.time)} ${shortReason(fail.message)}`; subTone = 'danger';
+    } else if (crashed) {
+      tone = 'tb-badge tb-badge--danger'; stateText = '意外結束'; sub = crashText(t); subTone = 'danger';
+    }
+    if (subTone === 'danger') card.classList.add('is-failed');
+    const version = [t.runtimeDetail, t.version ? `v${t.version}` : ''].filter(Boolean).join(' · ');
+    const top = cardHead(t, sub || version, subTone, el('span', tone, stateText));
+    // 卡片上只放一行，其餘放在提示
+    top.querySelector('.hub-tool-card__sub').title = [...new Set([sub, t.desc, version])].filter(Boolean).join('\n');
     card.appendChild(top);
 
-    let stateText = BADGE[s][1];
-    if (s === 'busy') stateText = busyLabel(busy);
-    else if (unsure(t)) stateText = '無法確認';
-    else if (fail) stateText = '啟動失敗';
-    else if (s === 'stopped' && t.crash) stateText = '意外結束';
-    else if (s === 'running' && toolJobs(t).length) stateText = `${toolJobs(t).length} 個工作進行中`;
-    card.appendChild(el('div', 'hub-tool-card__state', stateText));
-
-    let sub;
-    if (s === 'running') sub = `127.0.0.1:${t.running.port} · v${t.version}${t.running.managed ? '' : ' · 外部啟動'}`;
-    else if (s === 'busy') sub = t.version ? `v${t.version}` : '';
-    else if (s === 'missing') sub = t.error || '未安裝';
-    else if (unsure(t)) sub = `port ${t.port} 上的程式沒有回應`;
-    else if (fail) sub = `${clockText(fail.time)} ${shortReason(fail.message)}`;
-    else if (t.crash) sub = crashText(t);
-    else sub = [t.runtimeDetail, t.version ? `v${t.version}` : ''].filter(Boolean).join(' · ');
-    const stale = s === 'running' ? jobsStale(t) : '';
-    if (stale) sub = stale;
-    card.appendChild(el('div', 'tb-muted tb-small hub-tool-card__sub' + (stale || unsure(t) ? ' hub-tool-card__sub--warn' : ''), sub));
-
     // 操作鈕常駐（0.6.0）：未啟動→啟動；執行中→開啟、停止、新視窗；有新版→更新。規則與工具頁相同。
-    if (busy) card.classList.add('is-busy-acts');
     const acts = el('div', 'hub-tool-card__acts');
     const btn = (cls, label, iconName, anim, onClick, title) => {
       const b = el('button', 'tb-btn tb-btn--sm' + (cls ? ' ' + cls : ''));
@@ -773,7 +779,7 @@ function renderDash() {
     };
     if (t.installed && (t.web || t.cli)) {
       if (s === 'stopped' || busy === 'start') {
-        const sb = btn('tb-btn--primary', fail ? '重試' : '啟動', fail ? 'refresh-cw' : 'play', 'nudge', () => startTool(t.id));
+        const sb = btn('', fail ? '重試' : '啟動', fail ? 'refresh-cw' : 'play', 'nudge', () => startTool(t.id));
         sb.disabled = s !== 'stopped';
         sb.classList.toggle('is-busy', busy === 'start');
       }
@@ -784,7 +790,7 @@ function renderDash() {
         pb.disabled = s !== 'running';
         pb.classList.toggle('is-busy', busy === 'stop');
       }
-      if (s === 'stopped' && (fail ? fail.log : t.crash) && hasFeature('tool-log')) btn('', '查看記錄', 'file-text', 'pop', () => showToolLog(t));
+      if (s === 'stopped' && (fail ? fail.log : crashed) && hasFeature('tool-log')) btn('', '查看記錄', 'file-text', 'pop', () => showToolLog(t));
       const offer = updateOffer(t);
       if (offer && (s === 'stopped' || s === 'running' || busy === 'update')) {
         const ub = btn('hub-btn-update', busy === 'update' ? '更新中…' : `更新 v${offer.version}`, 'download', 'bounce', () => applyUpdate(t));
@@ -808,22 +814,17 @@ function renderDash() {
   renderActivity();
 }
 
-// 網站連結卡：與工具卡同版型（圖示＋名稱、「網站連結」、網域），整張可點、開新分頁
+// 網站連結卡：與工具卡同版型（圖示、名稱、網域），整張可點、開新分頁
 function linkCard(t) {
   const card = el('article', 'tb-card tb-card--interactive hub-tool-card hub-link-card');
   card.tabIndex = 0;
   card.setAttribute('role', 'link');
-  const top = el('div', 'hub-tool-card__top');
-  const ic = el('span', 'tb-card__icon');
-  ic.innerHTML = toolIconHtml(t, { anim: 'pop' });
   const mark = el('span', 'hub-link-card__mark');
   mark.innerHTML = icon('external-link', { size: 14, anim: 'nudge' });
   mark.title = '在新分頁開啟';
-  top.append(ic, el('span', 'hub-tool-card__name', t.name), mark);
   let host = '';
   try { host = new URL(t.url).host.replace(/^www\./, ''); } catch (_) { host = t.url; }
-  card.append(top, el('div', 'hub-tool-card__state hub-link-card__kind', '網站連結'),
-    el('div', 'tb-muted tb-small hub-tool-card__sub', [host, t.desc].filter(Boolean).join(' · ')));
+  card.append(cardHead(t, [host, t.desc].filter(Boolean).join(' · '), '', mark));
   card.title = t.url;
   card.addEventListener('click', () => openLink(t));
   card.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') openLink(t); });
