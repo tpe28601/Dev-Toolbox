@@ -1234,7 +1234,6 @@ function Send-Response($hctx, [int]$code, [string]$contentType, [byte[]]$bodyByt
         # 請瀏覽器給這個 origin 獨立的執行緒：工具畫面忙碌時 Hub 不會跟著停住
         $resp.Headers.Add('Origin-Agent-Cluster', '?1')
         $resp.ContentLength64 = $bodyBytes.Length
-        if ($code -eq 405) { $resp.Headers.Add('Allow', 'GET, POST') }   # RFC 9110 規定 405 要列出允許的方法
         if ($bodyBytes.Length -gt 0) {
             $stream = $resp.OutputStream
             $async = $stream.BeginWrite($bodyBytes, 0, $bodyBytes.Length, $null, $null)
@@ -1291,6 +1290,16 @@ function Get-StaticFile([string]$path) {
 }
 
 # ---------------- 安全（TOOL-SPEC 第 5 節，Hub 只接受自己的 Origin） ----------------
+# 只接受 POST 的路徑（/api/settings 兩種都可以），其他路徑只接受 GET。新增 POST 路徑時要加在這裡，security_test.py 會檢查
+$script:PostPaths = @('/api/settings/reset', '/api/cleanup/preview', '/api/cleanup/execute', '/api/tools/library', '/api/tools/folder', '/api/tools/folder/cancel',
+    '/api/tools/icon/favicon', '/api/tools/embed-check', '/api/tools/update/check', '/api/tools/update/pick', '/api/tools/update/apply', '/api/tools/update/cancel',
+    '/api/tools/update/all', '/api/tools/start', '/api/tools/stop', '/api/tools/jobs/refresh', '/api/python/check', '/api/focus', '/api/shutdown')
+function Get-AllowedMethods([string]$Path) {
+    if ($Path -eq '/api/settings') { return 'GET, POST' }
+    if ($script:PostPaths -contains $Path) { return 'POST' }
+    return 'GET'
+}
+
 function Test-RequestAllowed($req) {
     $selfHosts = @("127.0.0.1:$Port", "localhost:$Port")
     $hostHdr = [string]$req.Headers['host']
@@ -1298,10 +1307,11 @@ function Test-RequestAllowed($req) {
         return @{ Status = 403; Code = 'FORBIDDEN_HOST'; Message = "不允許的 Host：$hostHdr" }
     }
     $method = ([string]$req.Method).ToUpperInvariant()
-    if ($method -eq 'GET') { return $null }
+    $allow = Get-AllowedMethods ($req.RawUrl -split '\?')[0]
+    if ($method -eq 'GET' -and $allow -ne 'POST') { return $null }
     # HEAD 也不支援：路由只分 GET 和 POST，放行的話會不經下面的檢查就執行 POST 的動作
     if ($method -ne 'POST') {
-        return @{ Status = 405; Code = 'METHOD_NOT_ALLOWED'; Message = "不支援的方法：$method" }
+        return @{ Status = 405; Code = 'METHOD_NOT_ALLOWED'; Message = "不支援的方法：$method"; Allow = $allow }
     }
     if ([string]$req.Headers['x-toolbox-request'] -ne '1') {
         return @{ Status = 403; Code = 'MISSING_TOOLBOX_HEADER'; Message = '缺少 X-Toolbox-Request 標頭' }
@@ -2591,6 +2601,7 @@ function Handle-Client($hctx) {
         $deny = Test-RequestAllowed $req
         try {
             if ($deny) {
+                if ($deny.Allow) { $hctx.Response.Headers.Add('Allow', [string]$deny.Allow) }
                 Send-JsonRaw $ctx ([pscustomobject]@{ ok = $false; error = [pscustomobject]@{ code = $deny.Code; message = $deny.Message; detail = $null } }) ([int]$deny.Status)
             } else {
                 Route-Request $req $ctx

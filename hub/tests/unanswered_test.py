@@ -33,12 +33,16 @@ class UnansweredTool(HubTestCase):
         with open(os.path.join(store, 'active.txt'), 'w') as f:
             f.write('0.2.0')
         data = self.add_data()
-        self.start_outside_hub('updates/build-runner/0.2.0')
+        tool = self.start_outside_hub('updates/build-runner/0.2.0')
         self.start_hub()
         self.assertEqual(self.clear(data)['error']['code'], 'TOOL_UNKNOWN')
         uninstall = self.post('/api/tools/library', {'action': 'uninstall', 'id': 'build-runner', 'confirm': True})
         self.assertEqual(uninstall['error']['code'], 'TOOL_UNKNOWN')
         self.assertTrue(os.path.isdir(data) and os.path.isdir(os.path.join(store, '0.2.0')))
+        tool.kill()   # 每次操作都重新查，關閉後馬上可以清除
+        tool.wait()
+        self.assertTrue(self.clear(data)['ok'])
+        self.assertTrue(self.until(lambda: not os.path.exists(data)))
 
     def test_slow_tool_is_not_updated(self):
         store = os.path.join(self.inst, 'updates', 'build-runner')
