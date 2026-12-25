@@ -3,11 +3,11 @@
 
 const $ = (id) => document.getElementById(id);
 const els = {
-  nav: $('toolNav'), navSettings: $('navSettings'), navDash: $('navDash'), navTheme: $('navTheme'),
+  nav: $('toolNav'), navSettings: $('navSettings'), navDash: $('navDash'),
   hubVersion: $('hubVersion'), hubInfo: $('hubInfo'),
   pageTool: $('pageTool'), pageSettings: $('pageSettings'), pageDash: $('pageDash'),
   dashGrid: $('dashGrid'), dashSummary: $('dashSummary'), dashRefresh: $('dashRefresh'),
-  dashActs: $('dashActs'), dashShutdown: $('navShutdown'), btnStart: $('btnStart'), toolNote: $('toolNote'),
+  dashActs: $('dashActs'), btnStart: $('btnStart'), toolNote: $('toolNote'),
   side: $('hubSide'), sideToggle: $('sideToggle'),
   toolIcon: $('toolIcon'), toolName: $('toolName'), toolBadge: $('toolBadge'), toolStatus: $('toolStatus'),
   toolUpdate: $('toolUpdate'), hubUpdate: $('hubUpdate'),
@@ -1130,12 +1130,14 @@ async function refresh() {
     }
     state.failCount = 0;
     showOffline(false);
+    renderHubCard();
     renderAll();
   } catch (err) {
     if (state.hubClosed) return;
     state.failCount += 1;
     if (state.failCount === 1) { setTimeout(refresh, 800); return; }  // 先安靜重試一次
     showOffline(true);
+    renderHubCard();
   }
 }
 
@@ -1157,8 +1159,7 @@ function closeHubWindow() {
 }
 
 async function shutdownHub() {
-  if (els.dashShutdown.disabled) return;
-  if (askingJobs) return;
+  if (state.shuttingDown || askingJobs) return;
   await freshTools();
   const own = state.tools.filter((t) => t.running && t.running.managed);
   const stays = own.filter((t) => t.running.keep).map((t) => t.name);
@@ -1168,11 +1169,11 @@ async function shutdownHub() {
     stays.length ? `會繼續執行：${stays.join('、')}。` : ''].filter(Boolean).join('\n\n');
   const ok = await confirmDialog('關閉 HUB', details, { label: '關閉 HUB', tone: 'warn' });
   if (!ok) return;
-  els.dashShutdown.disabled = true;
+  state.shuttingDown = true;
   try {
     await apiPost('/api/shutdown');
   } catch (err) {
-    els.dashShutdown.disabled = false;
+    state.shuttingDown = false;
     toast('danger', `關閉 Hub 失敗：${err.message}`, 7000);
     return;
   }
@@ -1183,8 +1184,7 @@ async function shutdownHub() {
   state.tools = [];
   els.dashRefresh.disabled = true;
   els.navSettings.classList.add('tb-hidden');
-  els.dashShutdown.classList.add('tb-hidden');
-  ['navKit', 'navSearch'].forEach((id) => $(id).classList.add('tb-hidden'));
+  ['navKit', 'navSearch', 'hubCard'].forEach((id) => $(id).classList.add('tb-hidden'));
   if ($('palette').open) $('palette').close();
   openDash();
   toast('ok', 'Hub 已關閉');
@@ -2005,25 +2005,12 @@ function syncThemeControls() {
   });
   els.bgSeg.classList.toggle('tb-hidden', t.style !== 'classic');
   applyHubBg();
-  renderThemeBtn();
+  syncMenuTheme();
   syncBgControls();
   renderStatusBar();
 }
 document.querySelectorAll('[data-mode]').forEach((b) => b.addEventListener('click', () => TbTheme.set(b.dataset.mode)));
 document.addEventListener('tb-theme-change', () => { syncThemeControls(); postThemeToFrames(); saveLook(); });
-
-// ---------- 側欄深淺色快速切換（light → dark → system 循環） ----------
-const THEME_NEXT = { light: 'dark', dark: 'system', system: 'light' };
-const THEME_META = { light: ['sun', '淺色'], dark: ['moon', '深色'], system: ['contrast', '跟隨系統'] };
-function renderThemeBtn() {
-  const [ic, label] = THEME_META[TbTheme.get().mode] || THEME_META.system;
-  els.navTheme.innerHTML = icon(ic, { anim: ic === 'sun' ? 'spin' : ic === 'moon' ? 'wiggle' : 'pop' }) + `<span class="tb-nav__label">主題</span>`;
-  els.navTheme.title = `目前主題：${label}（點擊切換：淺色 → 深色 → 跟隨系統）`;
-}
-els.navTheme.addEventListener('click', (ev) => {
-  ev.preventDefault();
-  TbTheme.set(THEME_NEXT[TbTheme.get().mode] || 'light');
-});
 
 // ---------- 經典風格的配色（localStorage hub.bg；hub-bg.js 繪製前先套） ----------
 function setBg(v) {
@@ -2542,6 +2529,7 @@ function closeMoreMenu() {
 document.addEventListener('click', (ev) => { if (openMenu && !openMenu.menu.contains(ev.target) && ev.target !== openMenu.button && !openMenu.button.contains(ev.target)) closeMoreMenu(); });
 document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape' && openMenu) { const b = openMenu.button; closeMoreMenu(); b.focus(); } });
 window.addEventListener('resize', closeMoreMenu);
+window.addEventListener('blur', closeMoreMenu);   // 點到嵌入的工具畫面時，Hub 收不到 click
 document.addEventListener('scroll', closeMoreMenu, true);
 
 function moreMenu(t, items) {
@@ -2553,50 +2541,55 @@ function moreMenu(t, items) {
   b.setAttribute('aria-expanded', 'false');
   b.dataset.focusKey = t.id + ':more';
   b.innerHTML = icon('ellipsis', { anim: 'pop' });
-  b.addEventListener('click', (ev) => {
-    ev.stopPropagation();
-    const wasMine = openMenu && openMenu.button === b;
-    closeMoreMenu();
-    if (wasMine) return;
-    const menu = el('div', 'hub-menu');
-    menu.setAttribute('role', 'menu');
-    for (const [label, ic, action, danger, external] of items) {
-      const it = el('button', 'hub-menu__item' + (danger ? ' hub-menu__item--danger' : ''));
-      it.type = 'button';
-      it.setAttribute('role', 'menuitem');
-      it.innerHTML = icon(ic, { anim: 'pop' });
-      it.append(el('span', '', label));
-      if (external) {   // 會開外部網站：右側加圖示，和側欄、關於一致
-        const mark = el('span', 'hub-ext');
-        mark.setAttribute('aria-hidden', 'true');
-        mark.innerHTML = icon('external-link', { size: 13 });
-        it.append(mark);
-        it.title = '在新分頁開啟';
-      }
-      it.addEventListener('click', () => { closeMoreMenu(); action(); });
-      menu.append(it);
-    }
-    // 鍵盤：↑／↓ 在選項間移動（循環），Home／End 到第一／最後一項
-    menu.addEventListener('keydown', (e) => {
-      const list = [...menu.querySelectorAll('.hub-menu__item')];
-      const i = list.indexOf(document.activeElement);
-      const next = { ArrowDown: i + 1, ArrowUp: i - 1, Home: 0, End: list.length - 1 }[e.key];
-      if (next === undefined) return;
-      e.preventDefault();
-      list[(next + list.length) % list.length].focus();
-    });
-    document.body.append(menu);
-    const r = b.getBoundingClientRect();
-    const w = menu.offsetWidth, h = menu.offsetHeight;
-    const left = Math.max(8, Math.min(r.right - w, innerWidth - w - 8));
-    const top = (r.bottom + 6 + h > innerHeight - 8) ? r.top - h - 6 : r.bottom + 6;
-    menu.style.left = left + 'px';
-    menu.style.top = Math.max(8, top) + 'px';
-    b.setAttribute('aria-expanded', 'true');
-    openMenu = { menu, button: b };
-    menu.querySelector('.hub-menu__item').focus();
-  });
+  b.addEventListener('click', (ev) => { ev.stopPropagation(); toggleMenu(b, items); });
   return b;
+}
+
+// items：[文字, 圖示, 動作, 是否危險, 是否開外部網站]，或自己做好的元素
+function toggleMenu(b, items) {
+  const wasMine = openMenu && openMenu.button === b;
+  closeMoreMenu();
+  if (wasMine) return;
+  const menu = el('div', 'hub-menu');
+  menu.setAttribute('role', 'menu');
+  for (const item of items) {
+    if (item instanceof Element) { menu.append(item); continue; }
+    const [label, ic, action, danger, external] = item;
+    const it = el('button', 'hub-menu__item' + (danger ? ' hub-menu__item--danger' : ''));
+    it.type = 'button';
+    it.dataset.menuItem = '';
+    it.setAttribute('role', 'menuitem');
+    it.innerHTML = icon(ic, { anim: 'pop' });
+    it.append(el('span', '', label));
+    if (external) {   // 會開外部網站：右側加圖示，和側欄、關於一致
+      const mark = el('span', 'hub-ext');
+      mark.setAttribute('aria-hidden', 'true');
+      mark.innerHTML = icon('external-link', { size: 13 });
+      it.append(mark);
+      it.title = '在新分頁開啟';
+    }
+    it.addEventListener('click', () => { closeMoreMenu(); action(); });
+    menu.append(it);
+  }
+  // 鍵盤：方向鍵在選項間移動（循環），Home／End 到第一／最後一項
+  menu.addEventListener('keydown', (e) => {
+    const list = [...menu.querySelectorAll('[data-menu-item]')];
+    const i = list.indexOf(document.activeElement);
+    const next = { ArrowDown: i + 1, ArrowRight: i + 1, ArrowUp: i - 1, ArrowLeft: i - 1, Home: 0, End: list.length - 1 }[e.key];
+    if (next === undefined) return;
+    e.preventDefault();
+    list[(next + list.length) % list.length].focus();
+  });
+  document.body.append(menu);
+  const r = b.getBoundingClientRect();
+  const w = menu.offsetWidth, h = menu.offsetHeight;
+  const left = Math.max(8, Math.min(r.right - w, innerWidth - w - 8));
+  const top = (r.bottom + 6 + h > innerHeight - 8) ? r.top - h - 6 : r.bottom + 6;
+  menu.style.left = left + 'px';
+  menu.style.top = Math.max(8, top) + 'px';
+  b.setAttribute('aria-expanded', 'true');
+  openMenu = { menu, button: b };
+  menu.querySelector('[data-menu-item]').focus();
 }
 
 async function changeLibrary(t, body) {
@@ -3056,17 +3049,57 @@ $('iconSave').addEventListener('click', () => {
   else if (c.kind === 'image') saveIcon({ kind: 'image', data: c.data });
 });
 
-// 側欄底部的盾牌圖示（收合時才看得到）：點一下複製 Hub 網址
-$('hubInfoIcon').addEventListener('click', async () => {
-  const url = $('hubInfoIcon').dataset.url || location.origin;
-  try { await navigator.clipboard.writeText(url); toast('ok', '已複製 ' + url); }
-  catch (_) { toast('info', url); }
+// ---------- 側欄最下面的 Hub 卡片：狀態、位址與選單 ----------
+function renderHubCard() {
+  const lost = state.failCount > 1;
+  $('hubCardDot').className = `tb-dot tb-dot--${lost ? 'danger' : 'ok'}`;
+  $('hubCardState').textContent = lost ? '連不上 Hub' : 'Hub 執行中';
+}
+async function copyHubUrl() {
+  try { await navigator.clipboard.writeText(location.origin); toast('ok', '已複製 ' + location.origin); }
+  catch (_) { toast('info', location.origin); }
+}
+const THEME_META = { light: ['sun', '淺色'], dark: ['moon', '深色'], system: ['contrast', '跟隨系統'] };
+function syncMenuTheme() {
+  const mode = TbTheme.get().mode;
+  document.querySelectorAll('.hub-menu [data-theme-mode]').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.themeMode === mode)));
+}
+// 主題直接在選單裡選，選完選單不關，可以馬上看效果
+function menuThemeRow() {
+  const row = el('div', 'hub-menu__theme');
+  row.setAttribute('role', 'group');
+  row.setAttribute('aria-label', '主題');
+  row.innerHTML = icon('contrast');
+  const seg = el('div', 'tb-seg');
+  for (const [mode, [ic, label]] of Object.entries(THEME_META)) {
+    const b = el('button', 'tb-seg__btn');
+    b.type = 'button';
+    b.dataset.themeMode = mode;
+    b.dataset.menuItem = '';
+    b.setAttribute('role', 'menuitemradio');
+    b.setAttribute('aria-label', label);
+    b.title = label;
+    b.innerHTML = icon(ic, { size: 15 });
+    b.addEventListener('click', () => TbTheme.set(mode));
+    seg.append(b);
+  }
+  row.append(el('span', '', '主題'), seg);
+  return row;
+}
+$('hubCard').addEventListener('click', (ev) => {
+  ev.stopPropagation();
+  toggleMenu($('hubCard'), [
+    menuThemeRow(),
+    ['說明文件', 'book-open', () => openExternal(DOCS_URL), false, true],
+    ['複製 Hub 網址', 'copy', copyHubUrl],
+    ['關閉 HUB', 'power', shutdownHub, true],
+  ]);
+  syncMenuTheme();
 });
 
 // ---------- 綁定 ----------
 els.navDash.addEventListener('click', (ev) => { ev.preventDefault(); openDash(); });
 els.dashRefresh.addEventListener('click', () => refresh());
-els.dashShutdown.addEventListener('click', shutdownHub);
 els.navSettings.addEventListener('click', (ev) => { ev.preventDefault(); openSettings(); });
 els.phStart.addEventListener('click', () => startTool(state.selected));
 els.btnStart.addEventListener('click', () => startTool(state.selected));
@@ -3288,9 +3321,6 @@ new MutationObserver(syncNavFade).observe(els.nav, { childList: true });
     state.hub = h;
     els.hubVersion.textContent = `Hub v${h.version}`;
     els.hubInfo.textContent = `127.0.0.1:${h.port}`;
-    // 側欄收合時只顯示盾牌圖示：滑過看完整位址，點一下複製網址
-    $('hubInfoIcon').title = `http://127.0.0.1:${h.port}（只綁本機，點一下複製網址）`;
-    $('hubInfoIcon').dataset.url = `http://127.0.0.1:${h.port}`;
     syncHubFeatures(h);
   } catch (_) { /* 拿不到版本不影響使用 */ }
   await refresh();

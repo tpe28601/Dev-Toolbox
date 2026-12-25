@@ -173,7 +173,7 @@
 }
 
 /* 「⋯」選單 */
-.hub-menu { position: fixed; z-index: 200; min-width: 168px; padding: 4px; background: var(--tb-surface); color: var(--tb-text);
+.hub-menu { position: fixed; z-index: 200; min-width: 168px; padding: 4px; background: var(--tb-surface-solid, var(--tb-surface)); color: var(--tb-text);
   border: 1px solid var(--tb-border-strong); border-radius: var(--tb-radius-lg); box-shadow: var(--tb-shadow); }
 .hub-menu__item { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 10px; border: 0; border-radius: var(--tb-radius);
   background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
@@ -283,23 +283,6 @@
 
 /* ============ 回饋修正 2 ============ */
 
-/* 側欄底部：展開時是文字；收合時只有置中的盾牌圖示（滑過看位址、點一下複製網址） */
-.hub-side-foot { display: flex; align-items: center; gap: 6px; min-width: 0; }
-.hub-side-foot > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.hub-foot-icon { display: inline-grid; flex: none; place-items: center; width: 28px; height: 26px; margin: 0; padding: 0; border: 1px solid transparent;
-  border-radius: var(--tb-radius); background: transparent; color: var(--tb-muted); cursor: pointer; }
-.hub-foot-icon:hover, .hub-foot-icon:focus-visible { color: var(--tb-ok); background: var(--tb-surface-2); outline: none; }
-.hub-foot-icon:hover > .tb-icon[data-anim="pop"] { animation: tb-popicon .35s ease; }
-@media (min-width: 961px) {
-  :root[data-hub-side=collapsed] .tb-side__foot.hub-side-foot { display: flex; justify-content: center; padding-left: 0; padding-right: 0; }
-  :root[data-hub-side=collapsed] .hub-side-foot > span { display: none; }
-  :root[data-hub-side=collapsed] .hub-foot-icon { width: 36px; height: 28px; }
-}
-@media (max-width: 960px) and (min-width: 641px) {
-  .tb-side__foot.hub-side-foot { display: flex; justify-content: center; padding-left: 0; padding-right: 0; }
-  .hub-side-foot > span { display: none; }
-  .hub-foot-icon { width: 36px; height: 28px; }
-}
 
 /* Chromium liquid glass uses Hub's local SVG filter. */
 .hub-svg-defs { position: absolute; width: 0; height: 0; overflow: hidden; }
@@ -310,7 +293,7 @@
 
 /* ============ 側欄：展開與收合排列一致（641px 以上） ============
    一條固定的圖示欄：側欄左右留白 6px、項目左內距 18px → 圖示中心永遠在側欄左緣 32px；
-   logo、區段標題、底部項目、wifi 位址都對齊這條欄。收合只把寬度縮成 64px、文字淡出，
+   logo、區段標題、底部項目、Hub 卡片的狀態點都對齊這條欄。收合只把寬度縮成 64px、文字淡出，
    圖示與狀態點的 x、y 都不動；切換都點 logo（滑過時翻轉成收合／展開圖示）。
    data-hub-rail（hub-bg.js）＝寬螢幕手動收合，或 641–960px 自動變窄；兩者共用下面同一套收合規則。
    自動變窄時 logo 不能展開（空間不夠放完整側欄），要看名稱請放寬視窗或滑過圖示看提示。 */
@@ -325,24 +308,20 @@
   .hub-side .tb-nav__item { padding-left: 18px; padding-right: 10px; justify-content: flex-start; }
   .hub-side .hub-side__group { position: relative; padding-left: 18px; white-space: nowrap; overflow: hidden; }
   .hub-side .hub-nav__dot { position: absolute; left: 30px; right: auto; top: 7px; margin: 0; width: 7px; height: 7px; }
-  .hub-side :is(.tb-brand__text, .tb-nav__label, .hub-side-foot > span) {
+  .hub-side :is(.tb-brand__text, .tb-nav__label) {
     transition: opacity .2s ease, transform .24s cubic-bezier(.2, .8, .2, 1); }
-  .hub-side .tb-side__foot.hub-side-foot { display: flex; padding: 10px 0 4px 12px; justify-content: flex-start; }
-  .hub-side .hub-foot-icon { width: 28px; height: 26px; margin: 0; }
 
   /* 收合：文字淡出並往左輕移、區段標題變成細線，位置不變 */
   :root[data-hub-rail] .tb-shell { grid-template-columns: var(--tb-rail-w) minmax(0, 1fr); }
   :root[data-hub-rail] .hub-side { padding: var(--tb-space-3) 6px; }
   :root[data-hub-rail] .hub-side .tb-brand { flex-direction: row; gap: 10px; padding: 4px 0 12px 10px; height: 56px; }
-  :root[data-hub-rail] .hub-side :is(.tb-brand__text, .tb-nav__label, .hub-side-foot > span) {
+  :root[data-hub-rail] .hub-side :is(.tb-brand__text, .tb-nav__label) {
     display: block; opacity: 0; transform: translateX(-6px); pointer-events: none; white-space: nowrap; }
   :root[data-hub-rail] .hub-side .tb-nav__item { justify-content: flex-start; padding-left: 18px; }
   :root[data-hub-rail] .hub-side .hub-nav__dot { left: 30px; right: auto; top: 7px; }
   :root[data-hub-rail] .hub-side .hub-side__group { display: block; color: transparent; }
   :root[data-hub-rail] .hub-side .hub-side__group::after { content: ''; position: absolute; left: 14px; right: 14px; top: 55%;
     border-top: 1px solid var(--tb-border); }
-  :root[data-hub-rail] .hub-side .tb-side__foot.hub-side-foot { justify-content: flex-start; padding: 10px 0 4px 12px; }
-  :root[data-hub-rail] .hub-side .hub-foot-icon { width: 28px; height: 26px; }
   :root[data-hub-rail] .hub-side .tb-nav__item[aria-current="page"]::before { left: 3px; }
 
   /* 切換動畫進行中：文字一律單行、主內容不出現橫向捲軸（避免換行抖動與捲軸閃現） */
@@ -358,7 +337,7 @@
   .hub-brand-logo.is-toggle:focus-visible { outline: none; box-shadow: var(--tb-focus); }
 }
 @media (prefers-reduced-motion: reduce) {
-  .tb-shell, .hub-side :is(.tb-brand__text, .tb-nav__label, .hub-side-foot > span), .hub-brand-logo > span { transition: none !important; }
+  .tb-shell, .hub-side :is(.tb-brand__text, .tb-nav__label), .hub-brand-logo > span { transition: none !important; }
 }
 
 /* 設定：主題風格分兩組 */
@@ -405,13 +384,6 @@ a.tb-btn, a.tb-btn:hover { text-decoration: none; }
 .hub-empty p { margin: 0; max-width: 46ch; }
 .hub-empty__title { color: var(--tb-text); font-weight: 600; }
 .hub-empty > .tb-icon { width: 28px; height: 28px; color: var(--tb-muted); }
-
-/* 640px 以下的頂部列：底部位址只留 wifi 圖示（滑過看位址、點一下複製），不再擠出文字和分隔線 */
-@media (max-width: 640px) {
-  .tb-side__foot.hub-side-foot { flex: none; margin: 0; padding: 0 0 0 4px; border-top: 0; border-left: 1px solid var(--tb-border); }
-  .hub-side-foot > span { display: none; }
-  .hub-foot-icon { width: 36px; height: 36px; }
-}
 
 /* 設定 → 關於：產品、作者、GitHub、授權（沿用管理工具的圖示格與卡片樣式） */
 .hub-about__head { display: flex; align-items: center; gap: var(--tb-space-3); }
@@ -674,7 +646,7 @@ button.hub-act-tool { cursor: pointer; }
 .hub-update-list__text { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .hub-update-list__warn { color: var(--tb-warn); }
 
-/* ----- 側欄：需要注意的狀況、「還有 N 個工具」、主題與說明各半 ----- */
+/* ----- 側欄：需要注意的狀況、「還有 N 個工具」、Hub 卡片 ----- */
 .hub-nav__mark { display: inline-flex; flex: none; margin-left: auto; }
 .hub-nav__mark--warn { color: var(--tb-warn); }
 .hub-nav__mark--danger { color: var(--tb-danger); }
@@ -691,24 +663,24 @@ button.hub-act-tool { cursor: pointer; }
 :root[data-hub-rail] .hub-nav-more__count { display: inline; }
 :root[data-hub-rail] .hub-side .hub-nav__mark { position: absolute; left: 30px; bottom: 3px; margin: 0; }
 :root[data-hub-rail] .hub-side .hub-nav__mark .tb-icon { width: 11px; height: 11px; }
-@media (min-width: 961px) {
-  :root:not([data-hub-rail]) .hub-side-bottom { flex-flow: row wrap; }
-  :root:not([data-hub-rail]) .hub-side-bottom .tb-nav__item { flex: 1 0 100%; box-sizing: border-box; }
-  :root:not([data-hub-rail]) .hub-side-bottom :is(#navTheme, #navDocs) { flex: 1 1 0; width: auto; }
+/* Hub 卡片：狀態與位址，按下開選單（主題、說明文件、複製網址、關閉 HUB） */
+.hub-card { display: flex; align-items: center; gap: 12px; flex: none; box-sizing: border-box; width: 100%; min-height: 46px; margin-top: var(--tb-space-2); padding: 5px 12px 5px 17px;
+  border: 1px solid var(--tb-border); border-radius: var(--tb-radius-lg); background: var(--tb-surface); color: var(--tb-text); font: inherit; text-align: left; cursor: pointer; }
+.hub-card:hover { border-color: var(--tb-border-strong); background: var(--tb-surface-2); }
+.hub-card[aria-expanded="true"] { border-color: var(--tb-accent); background: var(--tb-accent-soft); }
+.hub-card > .tb-dot { flex: none; }
+.hub-card > .tb-icon { flex: none; color: var(--tb-muted); }
+.hub-card__text { flex: 1; min-width: 0; line-height: 1.35; }
+.hub-card__text > * { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hub-card__text b { font-size: var(--tb-fs-sm); font-weight: 600; }
+.hub-card__text small { font-size: var(--tb-fs-xs); color: var(--tb-muted); }
+:root[data-hub-rail] .hub-card { width: 40px; min-height: 36px; margin-inline: auto; padding: 0; justify-content: center; }
+:root[data-hub-rail] .hub-card > :not(.tb-dot) { display: none; }
+@media (max-width: 640px) {
+  .hub-card { width: 36px; min-height: 36px; margin: 0 0 0 4px; padding: 0; justify-content: center; }
+  .hub-card > :not(.tb-dot) { display: none; }
 }
-
-/* 關閉 HUB：放在最底下的位址列右側，平常不搶眼；滑過或鍵盤聚焦才變紅並顯示名稱 */
-.hub-foot-power { margin-left: auto; }
-.hub-foot-power__label { display: none; font-size: var(--tb-fs-xs); font-weight: 600; white-space: nowrap; }
-.hub-foot-power:hover, .hub-foot-power:focus-visible { color: var(--tb-danger); background: var(--tb-danger-soft); }
-.hub-foot-power:hover > .tb-icon[data-anim="pulse"] { animation: hub-pulse .3s ease; }
-@media (min-width: 641px) {
-  .hub-side .hub-foot-power { margin-left: auto; }
-  :root[data-hub-rail] .hub-side .tb-side__foot.hub-side-foot { flex-wrap: wrap; gap: 2px; }
-  :root[data-hub-rail] .hub-side .hub-side-foot > span { display: none; }
-  :root[data-hub-rail] .hub-side .hub-foot-power { order: -1; margin: 0; }
-}
-@media (min-width: 961px) {
-  :root:not([data-hub-rail]) .hub-side .hub-foot-power:is(:hover, :focus-visible) { display: inline-flex; align-items: center; justify-content: center; gap: 5px; width: auto; padding: 0 8px; }
-  :root:not([data-hub-rail]) .hub-foot-power:is(:hover, :focus-visible) .hub-foot-power__label { display: inline; }
-}
+.hub-menu__theme { display: flex; align-items: center; gap: 10px; padding: 4px 4px 4px 10px; }
+.hub-menu__theme .tb-seg { margin-left: auto; }
+.hub-menu__theme .tb-seg__btn { padding: 0 9px; }
+.hub-menu__theme .tb-seg__btn[aria-checked="true"] { background: var(--tb-surface); color: var(--tb-accent); border-color: var(--tb-border); box-shadow: var(--tb-shadow-sm); }
