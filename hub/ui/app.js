@@ -285,6 +285,15 @@ const BADGE = {
   busy: ['tb-badge tb-badge--accent', '處理中'], running: ['tb-badge tb-badge--ok', '執行中'],
   missing: ['tb-badge tb-badge--danger', '未安裝'], stopped: ['tb-badge', '未啟動'],
 };
+// 狀態標籤 [class, 文字]：總覽的卡片和工具頁共用
+function statusBadge(t) {
+  const s = toolState(t);
+  if (s === 'busy') return [BADGE.busy[0], busyLabel(state.busy[t.id])];
+  if (unsure(t)) return ['tb-badge tb-badge--warn', '無法確認'];
+  if (startError(t)) return ['tb-badge tb-badge--danger', '啟動失敗'];
+  if (s === 'stopped' && t.crash) return ['tb-badge tb-badge--danger', '意外結束'];
+  return BADGE[s];
+}
 function stateLabel(t) {
   if (t.source === 'link') return '網站連結';
   const s = toolState(t);
@@ -560,14 +569,13 @@ function renderTool() {
     els.phMeta.innerHTML = '';
     els.phStart.classList.add('tb-hidden');
     $('phLog').classList.add('tb-hidden');
+    els.phCallout.classList.remove('tb-callout--warn', 'tb-callout--danger');
     renderPlaceholder('請選擇工具', '從側邊欄開啟工具，或到「管理工具」新增。', 'layout-dashboard', '');
     showFrame(null);
     return;
   }
   const s = toolState(t);
   els.toolName.textContent = t.name;
-  els.toolBadge.className = BADGE[s][0];
-  els.toolBadge.textContent = BADGE[s][1];
   els.toolStatus.textContent = stateLabel(t).replace('（外部啟動）', '');   // 外部啟動另有標籤與說明
 
   const canStart = s === 'stopped' && (t.web || t.cli) && t.installed;
@@ -585,8 +593,9 @@ function renderTool() {
   els.btnPopout.classList.toggle('tb-hidden', s !== 'running');
   els.toolNote.classList.add('tb-hidden');
   els.btnStop.title = external ? '外部啟動的工具：Hub 會先請它自己關閉' : '';
-  els.toolBadge.textContent = external ? '外部啟動' : unsure(t) ? '無法確認' : BADGE[s][1];
-  if (unsure(t)) els.toolBadge.className = 'tb-badge tb-badge--warn';
+  const [badge, badgeText] = statusBadge(t);
+  els.toolBadge.className = badge;
+  els.toolBadge.textContent = external ? '外部啟動' : badgeText;
 
   if (s === 'running') {
     els.placeholder.classList.add('tb-hidden');
@@ -605,6 +614,8 @@ function renderTool() {
   else if (startError(t)) hint = `${clockText(startError(t).time)} 啟動失敗：${shortReason(startError(t).message)}`;
   else if (t.crash) hint = crashText(t);
   renderPlaceholder(t.name, t.desc || '', toolIconHtml(t, { size: 20 }), hint);
+  els.phCallout.classList.toggle('tb-callout--warn', unsure(t));
+  els.phCallout.classList.toggle('tb-callout--danger', !unsure(t) && Boolean(startError(t) || t.crash));
   els.phStart.classList.toggle('tb-hidden', !(t.web || t.cli) || !t.installed);
   els.phStart.disabled = !canStart;
   els.phStart.classList.toggle('is-busy', state.busy[t.id] === 'start');
@@ -756,21 +767,20 @@ function renderDash() {
     card.setAttribute('data-tool', t.id);
 
     const fail = startError(t), crashed = s === 'stopped' && !fail && t.crash;
-    let [tone, stateText] = BADGE[s];
-    let sub = t.desc || '', subTone = '';
-    if (s === 'busy') stateText = busyLabel(busy);
-    else if (s === 'missing') sub = t.error || sub;
+    const [tone, label] = statusBadge(t);
+    let stateText = label, sub = t.desc || '', subTone = '';
+    if (s === 'missing') sub = t.error || sub;
     else if (s === 'running') {
       const jobs = toolJobs(t).length;
       if (jobs) stateText = `${jobs} 個工作進行中`;
       sub = `127.0.0.1:${t.running.port} · v${t.version}${t.running.managed ? '' : ' · 外部啟動'}`;
       if (jobsStale(t)) { sub = jobsStale(t); subTone = 'warn'; }
     } else if (unsure(t)) {
-      tone = 'tb-badge tb-badge--warn'; stateText = '無法確認'; sub = `port ${t.port} 上的程式沒有回應`; subTone = 'warn';
+      sub = `port ${t.port} 上的程式沒有回應`; subTone = 'warn';
     } else if (fail) {
-      tone = 'tb-badge tb-badge--danger'; stateText = '啟動失敗'; sub = `${clockText(fail.time)} ${shortReason(fail.message)}`; subTone = 'danger';
+      sub = `${clockText(fail.time)} ${shortReason(fail.message)}`; subTone = 'danger';
     } else if (crashed) {
-      tone = 'tb-badge tb-badge--danger'; stateText = '意外結束'; sub = crashText(t); subTone = 'danger';
+      sub = crashText(t); subTone = 'danger';
     }
     if (subTone === 'danger') card.classList.add('is-failed');
     const version = [t.runtimeDetail, t.version ? `v${t.version}` : ''].filter(Boolean).join(' · ');
