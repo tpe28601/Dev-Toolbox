@@ -46,7 +46,7 @@ const state = {
     : (params.get('tool') && params.get('page') !== 'dash') ? 'tool' : 'dash',
   selected: params.get('tool') || load('hub.selected') || null,
   busy: {},          // id -> 'start' | 'stop'
-  lastError: {},     // id -> message
+  lastError: {},     // id -> 啟動失敗（只給沒有回傳 startError 的舊伺服器用）
   activity: null,    // /api/activity 最近的工作（總覽頁輪詢）
   activityError: false,   // 這一次讀不到：不能當成「沒有工作、沒有失敗」
   dashFp: '',        // 總覽卡片的渲染指紋：資料沒變就不重建（避免 5 秒輪詢打斷懸浮按鈕）
@@ -253,10 +253,28 @@ function peekUpdates() {
   const hub = hubUpdateTarget();
   if (hub && !updateOffer(hub)) ensureUpdateCheck(hub);
 }
+// 上次啟動失敗：Hub 會記住，重新整理頁面後還在；下次啟動時清掉
+function startError(t) {
+  if (toolState(t) !== 'stopped') return null;
+  return (t.startError === undefined ? state.lastError[t.id] : t.startError) || null;
+}
+// 錯誤訊息常是一整段程式輸出：取看得懂的一句，完整內容在啟動記錄
+function shortReason(message) {
+  const m = /^\S+ 啟動即結束（exit (-?\d+)）([\s\S]*)$/.exec(message);
+  if (!m) return message;
+  // 去掉 Python 的 ^^^^ 標記，以及 PowerShell 的位置資訊
+  const lines = m[2].split(' / ').map((s) => s.trim()).filter((s) => s && !/^(\^|~|\+|File "|At .+:\d+|位於 .+:\d+)/.test(s));
+  const last = lines.pop() || '';
+  const missing = /^ModuleNotFoundError: No module named '([^']+)'/.exec(last);
+  if (missing) return `缺少 Python 套件 ${missing[1]}`;
+  // 是完整的錯誤訊息才顯示；只剩程式碼片段時改寫結束代碼
+  return /^[\w.]*(Error|Exception)\b/.test(last) || /[\u4e00-\u9fff]/.test(last) ? last : `啟動後馬上結束（結束代碼 ${m[1]}）`;
+}
+function clockText(ms) { return new Date(ms).toLocaleString('zh-TW', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false }); }
 function navDotState(t) {
   const s = toolState(t);
   if (unsure(t)) return 'unsure';
-  if (s === 'stopped' && t.crash) return 'crashed';
+  if (s === 'stopped' && (startError(t) || t.crash)) return 'crashed';
   return s === 'stopped' && updateOffer(t) ? 'update' : s;
 }
 const DOT = { busy: 'tb-dot tb-dot--busy', running: 'tb-dot tb-dot--ok', missing: 'tb-dot tb-dot--danger', stopped: 'tb-dot',
@@ -571,18 +589,18 @@ function renderTool() {
   if (!t.installed) hint = `${t.error || '未安裝'}。請執行 Setup.bat。`;
   else if (!t.web && t.cli) hint = '開啟後會在新的終端機視窗執行。';
   else if (unsure(t)) hint = unsureText(t);
-  else if (state.lastError[t.id]) hint = `上次啟動失敗：${state.lastError[t.id]}`;
+  else if (startError(t)) hint = `${clockText(startError(t).time)} 啟動失敗：${shortReason(startError(t).message)}`;
   else if (t.crash) hint = crashText(t);
   renderPlaceholder(t.name, t.desc || '', toolIconHtml(t, { size: 20 }), hint);
   els.phStart.classList.toggle('tb-hidden', !(t.web || t.cli) || !t.installed);
   els.phStart.disabled = !canStart;
   els.phStart.classList.toggle('is-busy', state.busy[t.id] === 'start');
-  $('phLog').classList.toggle('tb-hidden', !(state.lastError[t.id] || t.crash) || !hasFeature('tool-log'));
+  $('phLog').classList.toggle('tb-hidden', !(startError(t) ? startError(t).log : t.crash) || !hasFeature('tool-log'));
 }
 
 // ---------- 工具意外結束與啟動記錄 ----------
 function crashText(t) {
-  return `${new Date(t.crash.time).toLocaleString('zh-TW', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false })} 意外結束（結束代碼 ${t.crash.code}）`;
+  return `${clockText(t.crash.time)} 意外結束（結束代碼 ${t.crash.code}）`;
 }
 const logDialog = $('logDialog');
 async function showToolLog(t) {
@@ -712,17 +730,19 @@ function renderDash() {
     if (s !== 'missing') card.tabIndex = 0;
     card.setAttribute('data-tool', t.id);
 
+    const fail = startError(t);
     const top = el('div', 'hub-tool-card__top');
     const ic = el('span', 'tb-card__icon');
     ic.innerHTML = toolIconHtml(t, { anim: 'pop' });
     top.appendChild(ic);
     top.appendChild(el('span', 'hub-tool-card__name', t.name));
-    top.appendChild(el('span', DOT[unsure(t) ? 'unsure' : s === 'stopped' && t.crash ? 'crashed' : s] + (s === 'running' && !t.running.managed ? ' hub-dot--external' : '')));   // 右上狀態點：綠／藍 pulse／灰／紅（ui-kit tb-dot）；外部啟動為空心
+    top.appendChild(el('span', DOT[unsure(t) ? 'unsure' : s === 'stopped' && (fail || t.crash) ? 'crashed' : s] + (s === 'running' && !t.running.managed ? ' hub-dot--external' : '')));   // 右上狀態點：綠／藍 pulse／灰／紅（ui-kit tb-dot）；外部啟動為空心
     card.appendChild(top);
 
     let stateText = BADGE[s][1];
     if (s === 'busy') stateText = busyLabel(busy);
     else if (unsure(t)) stateText = '無法確認';
+    else if (fail) stateText = '啟動失敗';
     else if (s === 'stopped' && t.crash) stateText = '意外結束';
     else if (s === 'running' && toolJobs(t).length) stateText = `${toolJobs(t).length} 個工作進行中`;
     card.appendChild(el('div', 'hub-tool-card__state', stateText));
@@ -732,6 +752,7 @@ function renderDash() {
     else if (s === 'busy') sub = t.version ? `v${t.version}` : '';
     else if (s === 'missing') sub = t.error || '未安裝';
     else if (unsure(t)) sub = `port ${t.port} 上的程式沒有回應`;
+    else if (fail) sub = `${clockText(fail.time)} ${shortReason(fail.message)}`;
     else if (t.crash) sub = crashText(t);
     else sub = [t.runtimeDetail, t.version ? `v${t.version}` : ''].filter(Boolean).join(' · ');
     const stale = s === 'running' ? jobsStale(t) : '';
@@ -752,7 +773,7 @@ function renderDash() {
     };
     if (t.installed && (t.web || t.cli)) {
       if (s === 'stopped' || busy === 'start') {
-        const sb = btn('tb-btn--primary', '啟動', 'play', 'nudge', () => startTool(t.id));
+        const sb = btn('tb-btn--primary', fail ? '重試' : '啟動', fail ? 'refresh-cw' : 'play', 'nudge', () => startTool(t.id));
         sb.disabled = s !== 'stopped';
         sb.classList.toggle('is-busy', busy === 'start');
       }
@@ -763,7 +784,7 @@ function renderDash() {
         pb.disabled = s !== 'running';
         pb.classList.toggle('is-busy', busy === 'stop');
       }
-      if (s === 'stopped' && t.crash) btn('', '查看記錄', 'file-text', 'pop', () => showToolLog(t));
+      if (s === 'stopped' && (fail ? fail.log : t.crash) && hasFeature('tool-log')) btn('', '查看記錄', 'file-text', 'pop', () => showToolLog(t));
       const offer = updateOffer(t);
       if (offer && (s === 'stopped' || s === 'running' || busy === 'update')) {
         const ub = btn('hub-btn-update', busy === 'update' ? '更新中…' : `更新 v${offer.version}`, 'download', 'bounce', () => applyUpdate(t));
@@ -1155,8 +1176,8 @@ async function startTool(id) {
     const r = await apiPost('/api/tools/start', { id });
     toast('ok', r.result.opened ? '已開啟工具' : `已啟動（port ${r.result.port}）`);
   } catch (err) {
-    state.lastError[id] = err.message;
-    toast('danger', `啟動失敗：${err.message}`, 7000);
+    state.lastError[id] = { time: Date.now(), message: err.message, log: true };
+    toast('danger', `${toolById(id)?.name || id} 啟動失敗：${shortReason(err.message)}`, 7000);
   } finally {
     delete state.busy[id];
     await refresh();
@@ -3048,7 +3069,7 @@ function paletteItems() {
   const add = (group, label, iconHtml, run, keys = '', hint = '') => out.push({ group, label, iconHtml, run, keys, hint });
   for (const t of visibleTools()) {
     const s = toolState(t);
-    const hint = t.url ? '網站連結' : s === 'running' ? '執行中' : s === 'missing' ? '未安裝' : unsure(t) ? '無法確認' : updateOffer(t) ? `有新版 v${updateOffer(t).version}` : '未啟動';
+    const hint = t.url ? '網站連結' : s === 'running' ? '執行中' : s === 'missing' ? '未安裝' : unsure(t) ? '無法確認' : startError(t) ? '啟動失敗' : s === 'stopped' && t.crash ? '意外結束' : updateOffer(t) ? `有新版 v${updateOffer(t).version}` : '未啟動';
     add('工具', t.name, toolIconHtml(t), () => (t.url ? openLink(t) : select(t.id)), `${t.id} ${t.desc || ''} tool 工具`, hint);
   }
   add('頁面', '總覽', icon('layout-dashboard'), openDash, 'dashboard home overview zonglan');

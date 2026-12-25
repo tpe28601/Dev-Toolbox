@@ -425,6 +425,11 @@ function Invoke-ToolHttp([string]$Url, [string]$Method, [int]$TimeoutMs) {
 
 # Hub 啟動的工具還在不在；已經結束就從清單拿掉，不是使用者要它停的就記下來並通知
 $script:ToolCrashes = @{}     # id → @{ At（epoch ms）; Code }，再次啟動時清掉
+# id → @{ At（epoch ms）; Message; Log（有沒有這次啟動的記錄可看）}，再次啟動或裝好新版時清掉
+$script:ToolStartErrors = @{}
+function Add-ToolStartError([string]$Id, $Err, [bool]$HasLog) {
+    $script:ToolStartErrors[$Id] = @{ At = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds(); Message = (Get-ErrorMessage $Err); Log = $HasLog }
+}
 function Test-ToolAlive([string]$Id) {
     $e = $script:ToolProcs[$Id]
     try { $e.Proc.Refresh(); if (-not $e.Proc.HasExited) { return $true } } catch { }
@@ -679,6 +684,7 @@ function Start-ToolProcess($St) {
     if (-not $St.Proc) { throw @{ code = 'START_FAILED'; message = "無法啟動 $($St.Id)" } }
     $null = $St.Proc.Handle   # 先取得 handle，結束後才讀得到 ExitCode
     $script:ToolCrashes.Remove($St.Id)
+    $script:ToolStartErrors.Remove($St.Id)
     # 等 READY 行（寫入 logfile）；工具啟動通常 <5 秒，給 30 秒上限
     $St.Deadline = (Get-Date).AddSeconds(30)
 }
@@ -727,6 +733,7 @@ function Step-ToolStart($St) {
         return $null
     } catch {
         $script:ToolStarting.Remove($Id)
+        Add-ToolStartError $Id $_ ([bool]$St.Proc)
         throw
     }
 }
@@ -1171,6 +1178,7 @@ function Get-ToolsView($Tools, [hashtable]$Health) {
             running   = $running
             unanswered = [bool](-not $running -and $Health[$t.Id].unanswered)   # 預設 port 上的程式沒有回應，不能確定有沒有在執行
             crash     = $(if (-not $running -and $script:ToolCrashes.ContainsKey($t.Id)) { [pscustomobject]@{ time = $script:ToolCrashes[$t.Id].At; code = $script:ToolCrashes[$t.Id].Code } } else { $null })
+            startError = $(if (-not $running -and $script:ToolStartErrors.ContainsKey($t.Id)) { $e = $script:ToolStartErrors[$t.Id]; [pscustomobject]@{ time = $e.At; message = $e.Message; log = $e.Log } } else { $null })
             jobs      = $(if ($running -and $script:JobToolIds -contains $t.Id) { , @(Get-ActiveJobs $t.Id) } else { $null })   # $null＝這個工具不會回報
             jobsInfo  = $(if ($running -and $script:JobToolIds -contains $t.Id) { Get-JobsInfo $t.Id } else { $null })
             uiKit     = $(if ($local) { Get-ToolUiKitVersion $t } else { '' })
@@ -1982,6 +1990,7 @@ function Step-UpdateJob {
         if ($j.PS.HadErrors -and $j.PS.Streams.Error.Count -gt 0) { throw $j.PS.Streams.Error[0].Exception }
         $j.Result = @($out) | Select-Object -Last 1
         $j.State = 'done'; $j.Link.stage = 'done'
+        $script:ToolStartErrors.Remove($id)   # 換過版本，先前的失敗不算數
     } catch {
         # 取消的要求只在替換檔案之前有效，所以沒有鎖定就停下來的都是取消造成的
         if ($j.Link.cancel -and -not $j.Link.locked) { $j.State = 'canceled' }
@@ -2513,7 +2522,11 @@ function Route-Request($req, $ctx) {
             $id = [string]$b.id
             if (-not $id) { throw @{ code = 'BAD_ARGS'; message = '缺少 id' } }
             Assert-ToolNotSwitching $id
-            $st = Start-ToolBegin $id
+            try { $st = Start-ToolBegin $id }
+            catch {
+                if ($_.TargetObject.code -eq 'ENV_MISSING') { Add-ToolStartError $id $_ $false }   # 例如找不到 Python；「已在執行」之類的不算啟動失敗
+                throw
+            }
             if ($st.Done) { Send-JsonRaw $ctx ([pscustomobject]@{ ok = $true; result = $st.Result }); return }
             $ctx.Deferred = @{ State = $st; Poll = {
                 param($s, $c)

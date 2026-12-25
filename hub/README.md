@@ -35,12 +35,13 @@ Dev-Toolbox Hub：本機工具主控台（只綁 127.0.0.1）。
 - 工作完成或失敗、工具意外結束時，Hub 寫入 `hub-events.json`（最近 20 筆），通知區圖示讀到後顯示通知；點通知會打開該工具。
 - 10 秒內就成功的工作和使用者停止的工作不通知。設定 › 進階的「工作完成或失敗時通知」（`notify`）可關閉工作通知；工具意外結束一律通知。
 - 「意外結束」是指由 Hub 啟動的工具自己結束，且結束代碼不是 0；由 Hub 停止或正在切換版本時不算。
+- 「啟動失敗」是指從 Hub 啟動工具時沒有成功。總覽、側欄和工具頁會一直顯示原因，直到再次啟動或裝好其他版本；重新整理頁面不會消失，重新啟動 Hub 會。
 - 「查看記錄」顯示工具最近一次啟動的輸出（`jobs\` 的 `.out`、`.err`，各取最後 200 KB）。
 
 ## API（皆只對本機 origin 開放）
 
 - `GET /api/health`（含 `uiKit` 版本、`features`）、`GET /api/info`、`GET /api/tools`（每個工具含 `uiKit`）、`GET /api/settings`、`GET /api/python`
-- `GET /api/tools` 的 `jobs` 是進行中的工作（`null` 表示這個工具不回報），`crash` 是意外結束的時間與代碼
+- `GET /api/tools` 的 `jobs` 是進行中的工作（`null` 表示這個工具不回報），`crash` 是意外結束的時間與代碼，`startError` 是上次啟動失敗的時間、完整訊息，以及有沒有啟動記錄（`log`）
 - `GET /api/tools/log?id=<id>`（最近一次啟動的輸出）、`POST /api/focus`（`tool`，讓開著的頁面切到該工具）
 - `GET /api/tools` 的 `jobsInfo`：`status` 是 `ok`、`retry`（剛查不到，重試中）、`stale`（資料已過期）、`unknown`（還沒查到過）；`at` 是最後查到的時間
 - `POST /api/tools/jobs/refresh`（馬上重查所有工具的工作，查完才回應；停止、更新、關閉 Hub 前用）
