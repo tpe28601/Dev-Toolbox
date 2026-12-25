@@ -8,6 +8,7 @@
 | --- | --- |
 | `python hub\tests\security_test.py` | 來源檢查：其他網頁不能操作 Hub |
 | `python hub\tests\responsive_test.py` | 等工具、Python 或刪除檔案時，Hub 照常回應 |
+| `python hub\tests\unanswered_test.py` | 在 Hub 外啟動的工具沒有回應時，不刪除資料、不換版本 |
 | `python hub\tests\recovery_test.py` | 安裝到一半中斷後的復原（會執行 `interrupted-update.ps1`） |
 | `python hub\tests\hub_test.py` | 啟動、切換版本、全部更新、通知、重設、更新 Hub；也會執行其他 `.ps1` |
 | `python hub\tests\update_test.py <項目> <repo>` | 背景安裝與取消；項目是 `activity`、`download`、`extract`、`batch`、`hubself`、`ui` |
