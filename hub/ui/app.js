@@ -3059,7 +3059,7 @@ async function copyHubUrl() {
   try { await navigator.clipboard.writeText(location.origin); toast('ok', '已複製 ' + location.origin); }
   catch (_) { toast('info', location.origin); }
 }
-const THEME_META = { light: ['sun', '淺色'], dark: ['moon', '深色'], system: ['contrast', '跟隨系統'] };
+const THEME_META = { light: ['sun', '淺色'], dark: ['moon', '深色'], system: ['laptop', '跟隨系統'] };
 function syncMenuTheme() {
   const mode = TbTheme.get().mode;
   document.querySelectorAll('.hub-menu [data-theme-mode]').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.themeMode === mode)));
@@ -3069,7 +3069,7 @@ function menuThemeRow() {
   const row = el('div', 'hub-menu__theme');
   row.setAttribute('role', 'group');
   row.setAttribute('aria-label', '主題');
-  row.innerHTML = icon('contrast');
+  row.innerHTML = icon('palette');
   const seg = el('div', 'tb-seg');
   for (const [mode, [ic, label]] of Object.entries(THEME_META)) {
     const b = el('button', 'tb-seg__btn');
