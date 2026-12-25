@@ -78,11 +78,12 @@ function Restore-InterruptedTools {
         if (-not $script:ToolReleaseRepos.ContainsKey([string]$record.id)) { continue }
         try { $stores += , @((Get-ImportedToolStore $record.path $record.id), $record.id) } catch { }
     }
-    $done = @{ notes = @(); folders = @($script:HubRepair.leftovers) }
+    $done = @{ notes = @($script:HubRepair.unknown | ForEach-Object { "Hub 有認不出內容的備份，沒有刪除：$_" }); folders = @($script:HubRepair.leftovers) }
     foreach ($s in $stores) {
         $r = Restore-InterruptedUpdate $s[0] $s[1]
         $done.folders += @($r.leftovers)
-        if ($null -ne $r.version) { $done.notes += "$($s[1]) 上次更新沒有完成，已改回 $(if ($r.version) { "v$($r.version)" } else { '更新前的狀態' })。" }
+        if ($null -ne $r.version) { $done.notes += "$($s[1]) 上次更新沒有完成，已改用 $(if ($r.version) { "v$($r.version)" } else { '更新前的狀態' })。" }
+        foreach ($path in $r.unknown) { $done.notes += "$($s[1]) 有認不出內容的備份，沒有刪除：$path" }
     }
     # 解除安裝或清除資料時已經移走、但沒有刪完的
     foreach ($root in $ToolUpdateStore, (Get-ToolDataRoot)) {

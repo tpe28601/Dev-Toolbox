@@ -529,13 +529,18 @@ function Remove-UpdateJournal([string]$ToolStore) {
 function Test-ToolVersionDir([string]$Directory, [string]$Id, [string]$Version) {
     try {
         $m = [IO.File]::ReadAllText((Join-Path $Directory 'tool.json')) | ConvertFrom-Json
-        return ($m.id -ceq $Id -and $m.version -ceq $Version)
+        if ($m.id -cne $Id -or $m.version -cne $Version) { return $false }
+        foreach ($mode in @($m.web, $m.cli)) {
+            if ($mode -and -not [IO.File]::Exists((Join-Path $Directory ([string]$mode.entry)))) { return $false }
+        }
+        return $true
     } catch { return $false }
 }
 
-# 呼叫前要先取得 update.lock。回傳 @{ version = 改回的版本（沒有改就是 $null；空字串是改回內附版或尚未安裝）; leftovers = 可以刪除的暫存資料夾 }
+# 呼叫前要先取得 update.lock。回傳 @{ version = 改用的版本（沒有改就是 $null；空字串是改回內附版或尚未安裝）;
+# leftovers = 可以刪除的暫存資料夾; unknown = 認不出內容、保留下來的暫存資料夾 }
 function Repair-ToolStore([string]$ToolStore, [string]$Id) {
-    $result = @{ version = $null; leftovers = @() }
+    $result = @{ version = $null; leftovers = @(); unknown = @() }
     $journalPath = Join-Path $ToolStore 'previous.txt'
     $journal = $null
     if ([IO.File]::Exists($journalPath)) {
@@ -544,13 +549,18 @@ function Repair-ToolStore([string]$ToolStore, [string]$Id) {
         if ($lines.Count -ge 4) { $journal = @{ From = $lines[0]; To = $lines[1]; Held = $lines[2] } }
     }
     foreach ($stage in @(Get-ChildItem -LiteralPath $ToolStore -Directory -Force | Where-Object { $_.Name -cmatch '^\.stage-[0-9a-f]{8}$' -and -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) })) {
-        # stale 是被換下來的同一版：新的沒有放好，或還沒確認能用時，搬回去。搬不動就留著，下次再試
+        # stale 是被換下來的同一版：新的沒有放好、不完整，或還沒確認能用時，搬回去。
+        # 搬不動就留著，下次再試；認不出是哪一版的也留著，因為可能是唯一的一份
         $stale = Join-Path $stage.FullName 'stale'
         try {
-            $version = try { [string]([IO.File]::ReadAllText((Join-Path $stale 'tool.json')) | ConvertFrom-Json).version } catch { '' }
-            if ((ConvertTo-ToolVersion $version) -and (Test-ToolVersionDir $stale $Id $version)) {
+            if ([IO.Directory]::Exists($stale) -and @(Get-ChildItem -LiteralPath $stale -Force).Count) {
+                $version = try { [string]([IO.File]::ReadAllText((Join-Path $stale 'tool.json')) | ConvertFrom-Json).version } catch { '' }
+                if (-not (ConvertTo-ToolVersion $version) -or -not (Test-ToolVersionDir $stale $Id $version)) {
+                    $result.unknown += $stage.FullName
+                    continue
+                }
                 $destination = Join-Path $ToolStore $version
-                if ($journal -and $journal.To -ceq $version -and [IO.Directory]::Exists($destination)) {
+                if ([IO.Directory]::Exists($destination) -and (($journal -and $journal.To -ceq $version) -or -not (Test-ToolVersionDir $destination $Id $version))) {
                     [IO.Directory]::Move($destination, (Join-Path $stage.FullName ('failed-' + [guid]::NewGuid().ToString('N').Substring(0, 8))))
                 }
                 if (-not [IO.Directory]::Exists($destination)) { [IO.Directory]::Move($stale, $destination) }
@@ -582,7 +592,7 @@ function Repair-ToolStore([string]$ToolStore, [string]$Id) {
 # 啟動時呼叫。正在安裝（拿不到 update.lock）就不動；復原失敗時紀錄還在，下次啟動再試
 function Restore-InterruptedUpdate([string]$Store, [string]$Id) {
     $toolStore = Join-Path $Store $Id
-    $nothing = @{ version = $null; leftovers = @() }
+    $nothing = @{ version = $null; leftovers = @(); unknown = @() }
     if (-not [IO.Directory]::Exists($toolStore)) { return $nothing }
     $lock = $null
     try {

@@ -47,10 +47,12 @@ function Stop-InstallAt($step) {
     $exe = (Get-Process -Id $PID).Path
     & $exe -NoProfile -ExecutionPolicy Bypass -File $PSCommandPath -Root $Root -KillAt $step 2>&1 | Out-Null
 }
-# 模擬下次啟動，回傳「版本指標 停住的版本 新舊檔案 剩下的紀錄和暫存」
+# 模擬連續兩次啟動，回傳「版本指標 停住的版本 新舊檔案 剩下的紀錄和暫存」
 function Restart-Hub {
-    $r = Restore-InterruptedUpdate $store $id
-    foreach ($d in $r.leftovers) { [IO.Directory]::Delete($d, $true) }
+    foreach ($n in 1, 2) {
+        $r = Restore-InterruptedUpdate $store $id
+        foreach ($d in $r.leftovers) { [IO.Directory]::Delete($d, $true) }
+    }
     $left = @(Get-ChildItem -LiteralPath $dir -Force | Where-Object { $_.Name -like '.stage-*' -or $_.Name -eq 'previous.txt' }).Count
     "$(Read-Text 'active.txt') $(Read-HeldToolVersion $dir) $(Get-Mark '0.0.2') $left"
 }
@@ -91,6 +93,16 @@ $lock = [IO.File]::Open("$dir/update.lock", 'OpenOrCreate', 'ReadWrite', 'None')
 $r = Restore-InterruptedUpdate $store $id
 Test-Case '另一個安裝正在進行時不動' "$(Read-Text 'active.txt') $($r.leftovers.Count)" '0.0.2 0'
 $lock.Dispose()
+
+New-Case -Stored; Write-Text "$dir/active.txt" ''; [IO.File]::Delete("$dir/0.0.2/web.ps1")
+Test-Case '指標壞掉時不用缺少程式的版本' (Restart-Hub) '0.0.1  （沒有） 0'
+
+New-Case; Write-Text "$dir/.stage-0123abcd/stale/web.ps1" 'only copy'
+Test-Case '認不出來的備份不刪除' "$(Restart-Hub) $(Read-Text '.stage-0123abcd/stale/web.ps1')" '0.0.1  （沒有） 1 only copy'
+New-Case; Write-Text "$dir/0.0.2/junk" 'x'; Add-Version "$dir/.stage-0123abcd/stale" '0.0.2' 'old two'
+Test-Case '版本資料夾壞掉時換回完整的備份' (Restart-Hub) '0.0.1  old two 0'
+New-Case -Stored; Add-Version "$dir/.stage-0123abcd/stale" '0.0.2' 'older two'
+Test-Case '已經裝好、只差刪除舊檔' (Restart-Hub) '0.0.1  old two 0'
 
 $zip = Join-Path $Root 'new.zip'
 $offer = { [pscustomobject]@{ version = '0.0.2'; size = (Get-Item $zip).Length; sha256 = (Get-FileHash $zip -Algorithm SHA256).Hash; preparedZip = $zip } }

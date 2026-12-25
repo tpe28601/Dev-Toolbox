@@ -18,7 +18,7 @@ class InterruptedUpdate(HubTestCase):
                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         output = r.stdout.decode('utf-8', 'replace')
         print(output)
-        self.assertEqual((r.returncode, 'FAIL' in output, output.count("PASS")), (0, False, 18), output)
+        self.assertEqual((r.returncode, 'FAIL' in output, output.count("PASS")), (0, False, 22), output)
 
     def test_hub_goes_back_to_previous_version_on_start(self):
         store = os.path.join(self.inst, 'updates', 'build-runner')
@@ -42,6 +42,19 @@ class InterruptedUpdate(HubTestCase):
         self.write(os.path.join(store, 'active.txt'), '')
         self.start_hub()
         self.assertEqual(self.tool('build-runner')['version'], '0.2.0')
+
+    def test_unknown_backup_is_kept_and_reported(self):
+        store = os.path.join(self.inst, 'updates', 'build-runner')
+        self.add_tool('build-runner', 'updates/build-runner/0.2.0', '0.2.0')
+        self.write(os.path.join(store, 'active.txt'), '0.2.0')
+        stale = os.path.join(store, '.stage-0123abcd', 'stale')
+        os.makedirs(stale)
+        self.write(os.path.join(stale, 'web.py'), 'only copy')
+        self.start_hub()
+        self.assertEqual(self.tool('build-runner')['version'], '0.2.0')
+        self.stop_hub_and_read()
+        self.assertTrue(os.path.exists(os.path.join(stale, 'web.py')))
+        self.assertIn('.stage-0123abcd', self.text)
 
     def test_unfinished_removal_is_cleaned_up(self):
         trash = [os.path.join(base, '.removed-' + '0' * 32) for base in (os.path.join(self.inst, 'updates'), self.tool_data)]
