@@ -23,7 +23,7 @@ const els = {
 
 const TOOL_ICONS = {
   'git-ref-manager': 'git-branch', 'agents-cfg-manager': 'package', 'key-manager': 'key',
-  'build-runner': 'terminal', 'code-flow': 'git-branch', 'hlk-viewer': 'file-text', 'script-editor': 'file-code',
+  'build-runner': 'wrench', 'code-flow': 'network', 'hlk-viewer': 'file-text', 'script-editor': 'file-code',
   'token-meter': 'gauge', 'kvm-scope': 'monitor'
 };
 // 說明網站與各工具的頁面（docs/ 的檔名）
@@ -271,14 +271,16 @@ function shortReason(message) {
   return /^[\w.]*(Error|Exception)\b/.test(last) || /[\u4e00-\u9fff]/.test(last) ? last : `啟動後馬上結束（結束代碼 ${m[1]}）`;
 }
 function clockText(ms) { return new Date(ms).toLocaleString('zh-TW', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false }); }
-function navDotState(t) {
+// 側欄要特別標出來的狀況：[色調, 圖示, 文字]。形狀不同，不只靠顏色分辨
+function navMark(t) {
+  if (t.url) return null;
   const s = toolState(t);
-  if (unsure(t)) return 'unsure';
-  if (s === 'stopped' && (startError(t) || t.crash)) return 'crashed';
-  return s === 'stopped' && updateOffer(t) ? 'update' : s;
+  if (s === 'missing') return ['danger', 'circle-x', '未安裝'];
+  if (unsure(t)) return ['warn', 'circle-help', '無法確認'];
+  if (startError(t)) return ['danger', 'circle-x', '啟動失敗'];
+  if (s === 'stopped' && t.crash) return ['danger', 'circle-x', '意外結束'];
+  return updateOffer(t) && s !== 'busy' ? ['warn', 'download', `有新版 v${updateOffer(t).version}`] : null;
 }
-const DOT = { busy: 'tb-dot tb-dot--busy', running: 'tb-dot tb-dot--ok', missing: 'tb-dot tb-dot--danger', stopped: 'tb-dot',
-  update: 'tb-dot tb-dot--warn', unsure: 'tb-dot tb-dot--warn', crashed: 'tb-dot tb-dot--danger' };
 const BADGE = {
   busy: ['tb-badge tb-badge--accent', '處理中'], running: ['tb-badge tb-badge--ok', '執行中'],
   missing: ['tb-badge tb-badge--danger', '未安裝'], stopped: ['tb-badge', '未啟動'],
@@ -481,16 +483,27 @@ function showFrame(t) {
 function renderNav() {
   els.nav.innerHTML = '';
   for (const t of visibleTools()) {
-    const s = navDotState(t);
+    const s = toolState(t), mark = navMark(t);
+    const status = [s === 'running' ? '執行中' : s === 'busy' ? busyLabel(state.busy[t.id]) : '', mark ? mark[2] : ''].filter(Boolean).join('，');
     const a = el('a', 'tb-nav__item hub-nav__tool');
     a.href = `?tool=${encodeURIComponent(t.id)}`;
     if (state.page === 'tool' && t.id === state.selected) a.setAttribute('aria-current', 'page');
-    a.title = `${t.name}｜${stateLabel(t)}${updateOffer(t) ? `｜有新版 v${updateOffer(t).version}` : ''}`;
+    a.title = [...new Set([t.name, status, stateLabel(t)])].filter(Boolean).join('｜');
+    a.setAttribute('aria-label', status ? `${t.name}，${status}` : t.name);
     a.innerHTML = toolIconHtml(t, { anim: 'pop' });
     a.appendChild(el('span', 'tb-nav__label', t.name));
-    const dot = el('span', `${DOT[s]} hub-nav__dot${s === 'running' && !t.running.managed ? ' hub-dot--external' : ''}`);
-    dot.setAttribute('aria-hidden', 'true');
-    a.appendChild(dot);
+    // 圓點只表示執行中（外部啟動為空心）或處理中；未啟動不放
+    if (s === 'running' || s === 'busy') {
+      const dot = el('span', `tb-dot tb-dot--${s === 'busy' ? 'busy' : 'ok'} hub-nav__dot${s === 'running' && !t.running.managed ? ' hub-dot--external' : ''}`);
+      dot.setAttribute('aria-hidden', 'true');
+      a.appendChild(dot);
+    }
+    if (mark) {
+      const m = el('span', `hub-nav__mark hub-nav__mark--${mark[0]}`);
+      m.setAttribute('aria-hidden', 'true');
+      m.innerHTML = icon(mark[1], { size: 15 });
+      a.appendChild(m);
+    }
     a.addEventListener('click', (ev) => { ev.preventDefault(); if (t.url) openLink(t); else select(t.id); });
     els.nav.appendChild(a);
   }
@@ -3225,7 +3238,18 @@ function syncNavFade() {
   const n = els.nav;
   n.classList.toggle('can-up', n.scrollTop > 2);
   n.classList.toggle('can-down', n.scrollTop + n.clientHeight < n.scrollHeight - 2);
+  // 下面還有幾個工具；把按鈕本身的高度算進去，全部放得下時才不會一直顯示又隱藏
+  const more = $('navMore'), box = n.getBoundingClientRect();
+  const fits = n.scrollHeight <= n.clientHeight + more.offsetHeight;
+  const rest = fits ? 0 : [...n.children].filter((a) => a.getBoundingClientRect().bottom > box.bottom + 6).length;
+  more.classList.toggle('tb-hidden', !rest);
+  if (!rest) return;
+  more.title = `還有 ${rest} 個工具`;
+  more.setAttribute('aria-label', more.title);
+  $('navMoreText').textContent = more.title;
+  $('navMoreCount').textContent = `+${rest}`;
 }
+$('navMore').addEventListener('click', () => els.nav.scrollBy({ top: els.nav.clientHeight * 0.8, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }));
 els.nav.addEventListener('scroll', syncNavFade, { passive: true });
 window.addEventListener('resize', syncNavFade);
 new MutationObserver(syncNavFade).observe(els.nav, { childList: true });

@@ -675,3 +675,29 @@ button.hub-act-tool { cursor: pointer; }
 .hub-update-list__pick { display: flex; align-items: center; gap: var(--tb-space-3); flex: 1; min-width: 0; cursor: pointer; }
 .hub-update-list__text { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .hub-update-list__warn { color: var(--tb-warn); }
+
+/* ----- 側欄：需要注意的狀況、「還有 N 個工具」、底部常用鈕排成一列 ----- */
+.hub-nav__mark { display: inline-flex; flex: none; margin-left: auto; }
+.hub-nav__mark--warn { color: var(--tb-warn); }
+.hub-nav__mark--danger { color: var(--tb-danger); }
+.hub-nav-more { display: flex; align-items: center; justify-content: center; gap: 4px; flex: none; width: 100%; min-height: 28px; padding: 0;
+  border: 0; border-radius: var(--tb-radius); background: none; color: var(--tb-muted); font: inherit; font-size: var(--tb-fs-sm); white-space: nowrap; overflow: hidden; cursor: pointer; }
+.hub-nav-more:hover { background: var(--tb-surface-2); color: var(--tb-text); }
+.hub-nav-more__count { display: none; }
+@media (max-width: 640px) {
+  .hub-nav-more { display: none; }
+  .hub-side .hub-nav__mark { position: absolute; right: 4px; bottom: 4px; margin: 0; }
+  .hub-side .hub-nav__mark .tb-icon { width: 11px; height: 11px; }
+}
+:root[data-hub-rail] .hub-nav-more__text { display: none; }
+:root[data-hub-rail] .hub-nav-more__count { display: inline; }
+:root[data-hub-rail] .hub-side .hub-nav__mark { position: absolute; left: 30px; bottom: 3px; margin: 0; }
+:root[data-hub-rail] .hub-side .hub-nav__mark .tb-icon { width: 11px; height: 11px; }
+@media (min-width: 961px) {
+  :root:not([data-hub-rail]) .hub-side-bottom { flex-flow: row wrap; }
+  :root:not([data-hub-rail]) .hub-side-bottom .tb-nav__item { flex: 1 0 100%; box-sizing: border-box; }
+  :root:not([data-hub-rail]) .hub-side-bottom :is(#navTheme, #navDocs, #navShutdown) { flex: 0 0 auto; width: auto; padding: 0 9px; }
+  :root:not([data-hub-rail]) .hub-side-bottom #navTheme { padding-left: 18px; }
+  :root:not([data-hub-rail]) .hub-side-bottom #navShutdown { margin-left: auto; }
+  :root:not([data-hub-rail]) .hub-side-bottom :is(#navTheme, #navDocs) :is(.tb-nav__label, .hub-ext) { display: none; }
+}
