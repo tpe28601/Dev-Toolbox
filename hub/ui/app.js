@@ -2041,7 +2041,7 @@ function syncBgControls() {
 els.bgSeg.querySelectorAll('[data-bg]').forEach((b) => b.addEventListener('click', () => setBg(b.dataset.bg)));
 
 // ---------- 設定頁左側選單 ----------
-const SET_TABS = ['look', 'python', 'update', 'advanced', 'about'];
+const SET_TABS = ['general', 'look', 'python', 'update', 'advanced', 'about'];
 function setSettingsTab(tab) {
   if (!SET_TABS.includes(tab)) tab = 'look';
   state.setTab = tab;
@@ -2224,7 +2224,7 @@ function setPyResult(kind, text) {
   els.pyResult.className = `tb-field__hint${kind ? ` hub-py-result--${kind}` : ''}`;
 }
 
-// ---------- 進階：關閉 Hub 後工具繼續執行 ----------
+// ---------- 一般：關閉 Hub 後工具繼續執行 ----------
 function renderKeepTools() {
   const supported = !!(state.hub && Array.isArray(state.hub.features) && state.hub.features.includes('keep-tools'));
   $('keepTools').checked = state.settings?.keepTools === true;
@@ -2247,7 +2247,7 @@ $('keepTools').addEventListener('change', async (ev) => {
   }
 });
 
-// ---------- 進階：用獨立視窗（Edge 應用程式模式）開啟 Hub ----------
+// ---------- 一般：用獨立視窗（Edge 應用程式模式）開啟 Hub ----------
 function renderAppWindow() {
   const supported = hasFeature('app-window');
   $('appWindow').checked = supported && state.settings?.appWindow === true;
@@ -2268,7 +2268,7 @@ $('appWindow').addEventListener('change', async (ev) => {
   }
 });
 
-// ---------- 進階：開機自動啟動（「啟動」資料夾的捷徑） ----------
+// ---------- 一般：開機自動啟動（「啟動」資料夾的捷徑） ----------
 function renderAutoStart() {
   const supported = hasFeature('auto-start');
   $('autoStart').checked = supported && state.settings?.autoStart === true;
@@ -2290,7 +2290,7 @@ $('autoStart').addEventListener('change', async (ev) => {
   }
 });
 
-// ---------- 進階：工作完成或失敗時通知（由通知區圖示顯示） ----------
+// ---------- 一般：工作完成或失敗時通知（由通知區圖示顯示） ----------
 function renderNotify() {
   const supported = hasFeature('notify');
   $('notify').checked = supported && state.settings?.notify !== false;
@@ -3100,8 +3100,9 @@ function paletteItems() {
   add('頁面', '管理工具', icon('layers'), () => openPage('manage'), 'manage library install 安裝 匯入 連結');
   add('頁面', '說明文件', icon('book-open'), () => openExternal(DOCS_URL), 'docs help manual 說明 文件 網站');
   add('頁面', '元件範例', icon('palette'), () => openPage('kit'), 'kit ui-kit component demo 元件');
-  const SET_NAMES = { look: ['外觀', 'palette', 'appearance theme style 風格 強調色'], python: ['Python 直譯器', 'terminal', 'python venv'],
-    update: ['更新', 'refresh-cw', 'update cleanup 清理'], advanced: ['進階', 'triangle-alert', 'advanced reset 重設'], about: ['關於', 'info', 'about version license 版本 授權'] };
+  const SET_NAMES = { general: ['一般', 'sliders-horizontal', 'general 開機 自動啟動 獨立視窗 分頁 關閉後繼續執行 通知 autostart startup window edge notify'],
+    look: ['外觀', 'palette', 'appearance theme style 風格 強調色'], python: ['Python 直譯器', 'terminal', 'python venv'],
+    update: ['更新', 'refresh-cw', 'update cleanup 清理 舊版 檔案'], advanced: ['進階', 'triangle-alert', 'advanced reset 重設 元件範例'], about: ['關於', 'info', 'about version license 版本 授權 hub 更新 新版 檢查更新 更新說明 update'] };
   for (const [k, [name, ic, keys]] of Object.entries(SET_NAMES)) add('頁面', `設定 › ${name}`, icon(ic), () => openSettings(k), `settings 設定 ${keys}`);
   for (const t of visibleTools()) {
     if (t.url || !t.installed || !(t.web || t.cli) || state.busy[t.id]) continue;

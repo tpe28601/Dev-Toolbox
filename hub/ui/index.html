@@ -193,6 +193,7 @@
           </div>
           <div class="tb-settings hub-settings">
             <nav class="tb-settings__nav" id="setNav" aria-label="設定分類">
+              <button class="tb-subnav__item" type="button" data-set="general"><i data-tb-icon="sliders-horizontal"></i>一般</button>
               <button class="tb-subnav__item" type="button" data-set="look"><i data-tb-icon="palette"></i>外觀</button>
               <button class="tb-subnav__item" type="button" data-set="python"><i data-tb-icon="terminal"></i>Python 直譯器</button>
               <button class="tb-subnav__item" type="button" data-set="update"><i data-tb-icon="refresh-cw"></i>更新</button>
@@ -200,6 +201,39 @@
               <button class="tb-subnav__item" type="button" data-set="about"><i data-tb-icon="info"></i>關於</button>
             </nav>
             <div class="hub-settings__body">
+            <section class="tb-settings__panel" data-set-panel="general" hidden>
+            <div class="tb-card hub-advanced">
+              <h3 class="tb-section-title"><i data-tb-icon="sliders-horizontal"></i>一般</h3>
+              <div class="hub-advanced__row">
+                <div>
+                  <div class="tb-choice__title" id="autoStartTitle">開機自動啟動</div>
+                  <div class="tb-muted tb-small" id="autoStartHint">登入 Windows 後在背景啟動 Hub，只顯示右下角通知區圖示，不開視窗。會在 Windows 的「啟動」資料夾放一個捷徑。</div>
+                </div>
+                <label class="tb-switch"><input type="checkbox" id="autoStart" aria-labelledby="autoStartTitle" aria-describedby="autoStartHint" disabled></label>
+              </div>
+              <div class="hub-advanced__row">
+                <div>
+                  <div class="tb-choice__title" id="appWindowTitle">用獨立視窗開啟 Hub</div>
+                  <div class="tb-muted tb-small" id="appWindowHint">用 Microsoft Edge 開成沒有分頁和網址列的視窗。關閉時，或找不到 Edge 時，改用預設瀏覽器的分頁。下次開啟 Hub 時生效。</div>
+                </div>
+                <label class="tb-switch"><input type="checkbox" id="appWindow" aria-labelledby="appWindowTitle" aria-describedby="appWindowHint" disabled></label>
+              </div>
+              <div class="hub-advanced__row">
+                <div>
+                  <div class="tb-choice__title" id="keepToolsTitle">關閉 Hub 後工具繼續執行</div>
+                  <div class="tb-muted tb-small" id="keepToolsHint">打開後，從 Hub 啟動的工具不會跟著 Hub 關閉；下次開 Hub 會自動接回來。下次啟動工具時生效，執行中的工具要先停止再啟動。</div>
+                </div>
+                <label class="tb-switch"><input type="checkbox" id="keepTools" aria-labelledby="keepToolsTitle" aria-describedby="keepToolsHint" disabled></label>
+              </div>
+              <div class="hub-advanced__row">
+                <div>
+                  <div class="tb-choice__title" id="notifyTitle">工作完成或失敗時通知</div>
+                  <div class="tb-muted tb-small" id="notifyHint">Build Runner、Code Flow、Git Ref Manager 的工作結束時，由右下角通知區顯示；頁面關著也收得到。10 秒內就成功的工作不通知。</div>
+                </div>
+                <label class="tb-switch"><input type="checkbox" id="notify" aria-labelledby="notifyTitle" aria-describedby="notifyHint" disabled></label>
+              </div>
+            </div>
+            </section>
             <section class="tb-settings__panel" data-set-panel="look">
               <div class="tb-card">
                 <h3 class="tb-section-title"><i data-tb-icon="palette"></i>外觀</h3>
@@ -293,34 +327,6 @@
             <section class="tb-settings__panel" data-set-panel="advanced" hidden>
             <div class="tb-card hub-advanced">
               <h3 class="tb-section-title"><i data-tb-icon="triangle-alert"></i>進階</h3>
-              <div class="hub-advanced__row">
-                <div>
-                  <div class="tb-choice__title" id="keepToolsTitle">關閉 Hub 後工具繼續執行</div>
-                  <div class="tb-muted tb-small" id="keepToolsHint">打開後，從 Hub 啟動的工具不會跟著 Hub 關閉；下次開 Hub 會自動接回來。下次啟動工具時生效，執行中的工具要先停止再啟動。</div>
-                </div>
-                <label class="tb-switch"><input type="checkbox" id="keepTools" aria-labelledby="keepToolsTitle" aria-describedby="keepToolsHint" disabled></label>
-              </div>
-              <div class="hub-advanced__row">
-                <div>
-                  <div class="tb-choice__title" id="appWindowTitle">用獨立視窗開啟 Hub</div>
-                  <div class="tb-muted tb-small" id="appWindowHint">用 Microsoft Edge 開成沒有分頁和網址列的視窗。關閉時，或找不到 Edge 時，改用預設瀏覽器的分頁。下次開啟 Hub 時生效。</div>
-                </div>
-                <label class="tb-switch"><input type="checkbox" id="appWindow" aria-labelledby="appWindowTitle" aria-describedby="appWindowHint" disabled></label>
-              </div>
-              <div class="hub-advanced__row">
-                <div>
-                  <div class="tb-choice__title" id="autoStartTitle">開機自動啟動</div>
-                  <div class="tb-muted tb-small" id="autoStartHint">登入 Windows 後在背景啟動 Hub，只顯示右下角通知區圖示，不開視窗。會在 Windows 的「啟動」資料夾放一個捷徑。</div>
-                </div>
-                <label class="tb-switch"><input type="checkbox" id="autoStart" aria-labelledby="autoStartTitle" aria-describedby="autoStartHint" disabled></label>
-              </div>
-              <div class="hub-advanced__row">
-                <div>
-                  <div class="tb-choice__title" id="notifyTitle">工作完成或失敗時通知</div>
-                  <div class="tb-muted tb-small" id="notifyHint">Build Runner、Code Flow、Git Ref Manager 的工作結束時，由右下角通知區顯示；頁面關著也收得到。10 秒內就成功的工作不通知。</div>
-                </div>
-                <label class="tb-switch"><input type="checkbox" id="notify" aria-labelledby="notifyTitle" aria-describedby="notifyHint" disabled></label>
-              </div>
               <div class="hub-advanced__row">
                 <div>
                   <div class="tb-choice__title" id="showKitTitle">在側欄顯示「元件範例」</div>
