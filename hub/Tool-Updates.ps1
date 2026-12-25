@@ -571,12 +571,19 @@ function Repair-ToolStore([string]$ToolStore, [string]$Id) {
     $active = "$(Read-ActiveToolVersion $ToolStore)"
     $pointerEmpty = -not $active -and [IO.File]::Exists((Join-Path $ToolStore 'active.txt'))
     $target = $null
+    $restoreHeld = $journal -and $active -cne $journal.To
     if ($journal -and ($active -ceq $journal.To -or ($active -and -not (ConvertTo-ToolVersion $active)) -or $pointerEmpty) -and
-        (-not $journal.From -or (Test-ToolVersionDir (Join-Path $ToolStore $journal.From) $Id $journal.From))) { $target = $journal.From }
+        (-not $journal.From -or (Test-ToolVersionDir (Join-Path $ToolStore $journal.From) $Id $journal.From))) {
+        $target = $journal.From
+        $restoreHeld = $true
+    }
     elseif ([IO.File]::Exists((Join-Path $ToolStore 'active.txt')) -and -not ((ConvertTo-ToolVersion $active) -and (Test-ToolVersionDir (Join-Path $ToolStore $active) $Id $active))) {
-        # 指標壞掉又不知道原本的版本：用最新的完整版本，不要變成沒有安裝
+        # 指標壞掉又不知道原本的版本：先用使用者指定的版本，沒有才用最新的完整版本，不要變成沒有安裝
         $target = Get-ChildItem -LiteralPath $ToolStore -Directory | Where-Object { (ConvertTo-ToolVersion $_.Name) -and (Test-ToolVersionDir $_.FullName $Id $_.Name) } |
             Sort-Object { ConvertTo-ToolVersion $_.Name } -Descending | Select-Object -First 1 -ExpandProperty Name
+        $pinned = Join-Path $ToolStore 'pinned.txt'
+        $held = if ($journal) { $journal.Held } elseif ([IO.File]::Exists($pinned)) { [IO.File]::ReadAllText($pinned).Trim() } else { '' }
+        if ((ConvertTo-ToolVersion $held) -and (Test-ToolVersionDir (Join-Path $ToolStore $held) $Id $held)) { $target = $held }
     }
     if ($null -ne $target -and $target -cne $active) {
         $stage = Join-Path $ToolStore ('.stage-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
@@ -584,7 +591,9 @@ function Repair-ToolStore([string]$ToolStore, [string]$Id) {
         try { Write-ActiveToolVersion $ToolStore $target $stage } finally { [IO.Directory]::Delete($stage, $true) }
         $result.version = $target
     }
-    if ($journal -and $journal.Held) { Write-FlushedText (Join-Path $ToolStore 'pinned.txt') $journal.Held }
+    if ($restoreHeld) {
+        if ($journal.Held) { Write-FlushedText (Join-Path $ToolStore 'pinned.txt') $journal.Held } else { [IO.File]::Delete((Join-Path $ToolStore 'pinned.txt')) }
+    }
     Remove-UpdateJournal $ToolStore
     return $result
 }

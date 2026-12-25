@@ -18,7 +18,7 @@ class InterruptedUpdate(HubTestCase):
                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         output = r.stdout.decode('utf-8', 'replace')
         print(output)
-        self.assertEqual((r.returncode, 'FAIL' in output, output.count("PASS")), (0, False, 22), output)
+        self.assertEqual((r.returncode, 'FAIL' in output, output.count("PASS")), (0, False, 26), output)
 
     def test_hub_goes_back_to_previous_version_on_start(self):
         store = os.path.join(self.inst, 'updates', 'build-runner')

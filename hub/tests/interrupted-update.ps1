@@ -94,6 +94,15 @@ $r = Restore-InterruptedUpdate $store $id
 Test-Case '另一個安裝正在進行時不動' "$(Read-Text 'active.txt') $($r.leftovers.Count)" '0.0.2 0'
 $lock.Dispose()
 
+New-Case; Stop-InstallAt 'after'; [void](Restart-Hub)
+Test-Case '改回後不留下沒有完成的指定版本' (Read-Text 'pinned.txt') '（沒有）'
+New-Case; Write-Text "$dir/pinned.txt" '0.0.1'; Stop-InstallAt 'after'; [void](Restart-Hub)
+Test-Case '指定的版本比內附版舊，改回後仍然使用' (Resolve-HubToolDir $store $id '0.0.3' 'bundled') (Join-Path $dir '0.0.1')
+
+New-Case -Stored; Write-Text "$dir/active.txt" ''; Write-Text "$dir/pinned.txt" '0.0.1'
+Test-Case '指標壞掉時用指定的版本' (Restart-Hub) '0.0.1 0.0.1 old two 0'
+New-Case -Stored; Write-Text "$dir/active.txt" ''; Write-Text "$dir/pinned.txt" '0.0.7'
+Test-Case '指標壞掉、指定的版本也不在：用最新的完整版本' (Restart-Hub) '0.0.2  old two 0'
 New-Case -Stored; Write-Text "$dir/active.txt" ''; [IO.File]::Delete("$dir/0.0.2/web.ps1")
 Test-Case '指標壞掉時不用缺少程式的版本' (Restart-Hub) '0.0.1  （沒有） 0'
 
