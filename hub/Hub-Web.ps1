@@ -508,11 +508,12 @@ function Start-ToolProbes($Tools) {
         $dp = [int]$t.Manifest.web.defaultPort
         if (Test-PortFree $dp) { continue }
         $probes[$t.Id] = Start-ToolRequest "http://127.0.0.1:$dp$($t.Manifest.web.health)" 'GET' 400
+        $probes[$t.Id].Port = $dp
     }
     return $probes
 }
 
-# 還在等回傳 $null；全部問完回傳 工具 id → health
+# 還在等回傳 $null；全部問完回傳 工具 id → health。沒有回答的是 @{ unanswered = $true }：不能確定工具有沒有在執行
 function Step-ToolProbes($Probes) {
     $done = @{}
     foreach ($id in $Probes.Keys) {
@@ -521,10 +522,16 @@ function Step-ToolProbes($Probes) {
         $done[$id] = $r.response
     }
     $health = @{}
+    $silent = @()
     foreach ($id in $done.Keys) {
-        if (-not $done[$id]) { continue }
-        try { $health[$id] = $done[$id].Content.ReadAsStringAsync().Result | ConvertFrom-Json } catch { } finally { $done[$id].Dispose() }
+        if (-not $done[$id]) { $silent += $id; continue }
+        try {
+            if ([int]$done[$id].StatusCode -ge 500) { $silent += $id }
+            else { $health[$id] = $done[$id].Content.ReadAsStringAsync().Result | ConvertFrom-Json }
+        } catch { } finally { $done[$id].Dispose() }
     }
+    if ($silent.Count) { $script:ListenCache.At = [datetime]::MinValue }   # 可能剛剛關閉，監聽表還是舊的
+    foreach ($id in $silent) { if (-not (Test-PortFree $Probes[$id].Port)) { $health[$id] = @{ unanswered = $true } } }
     return $health
 }
 
@@ -1159,6 +1166,7 @@ function Get-ToolsView($Tools, [hashtable]$Health) {
             desc      = if ($t.Installed) { [string]$t.Manifest.description } else { '' }
             port      = if ($t.Installed -and $t.Manifest.web) { [int]$t.Manifest.web.defaultPort } else { 0 }
             running   = $running
+            unanswered = [bool](-not $running -and $Health[$t.Id].unanswered)   # 預設 port 上的程式沒有回應，不能確定有沒有在執行
             crash     = $(if (-not $running -and $script:ToolCrashes.ContainsKey($t.Id)) { [pscustomobject]@{ time = $script:ToolCrashes[$t.Id].At; code = $script:ToolCrashes[$t.Id].Code } } else { $null })
             jobs      = $(if ($running -and $script:JobToolIds -contains $t.Id) { , @(Get-ActiveJobs $t.Id) } else { $null })   # $null＝這個工具不會回報
             jobsInfo  = $(if ($running -and $script:JobToolIds -contains $t.Id) { Get-JobsInfo $t.Id } else { $null })

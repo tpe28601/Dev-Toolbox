@@ -27,6 +27,10 @@ class UnansweredTool(HubTestCase):
     def clear(self, path):
         return self.post('/api/tools/library', {'action': 'clearData', 'id': 'build-runner', 'confirm': True, 'path': path})
 
+    def overview(self):
+        tool = self.tool('build-runner')
+        return tool['running'], tool['unanswered']
+
     def test_slow_tool_keeps_its_data_and_files(self):
         store = os.path.join(self.inst, 'updates', 'build-runner')
         self.add_tool('build-runner', 'updates/build-runner/0.2.0', '0.2.0', {'delay': {'/api/health': 1}})
@@ -35,12 +39,14 @@ class UnansweredTool(HubTestCase):
         data = self.add_data()
         tool = self.start_outside_hub('updates/build-runner/0.2.0')
         self.start_hub()
+        self.assertEqual(self.overview(), (None, True))
         self.assertEqual(self.clear(data)['error']['code'], 'TOOL_UNKNOWN')
         uninstall = self.post('/api/tools/library', {'action': 'uninstall', 'id': 'build-runner', 'confirm': True})
         self.assertEqual(uninstall['error']['code'], 'TOOL_UNKNOWN')
         self.assertTrue(os.path.isdir(data) and os.path.isdir(os.path.join(store, '0.2.0')))
         tool.kill()   # 每次操作都重新查，關閉後馬上可以清除
         tool.wait()
+        self.assertEqual(self.overview(), (None, False))
         self.assertTrue(self.clear(data)['ok'])
         self.assertTrue(self.until(lambda: not os.path.exists(data)))
 
@@ -82,6 +88,7 @@ class UnansweredTool(HubTestCase):
         self.addCleanup(other.shutdown)
         threading.Thread(target=other.serve_forever, daemon=True).start()
         self.start_hub()
+        self.assertEqual(self.overview(), (None, False))
         self.assertTrue(self.clear(data)['ok'])
         self.assertTrue(self.until(lambda: not os.path.exists(data)))
 

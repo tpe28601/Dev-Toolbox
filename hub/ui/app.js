@@ -238,6 +238,9 @@ function toolState(t) {
   if (t.running) return 'running';
   return 'stopped';
 }
+// 預設 port 上的程式沒有回應：可能是在 Hub 外啟動的這個工具，不能當成沒有在執行
+const unsure = (t) => Boolean(t.unanswered) && toolState(t) === 'stopped';
+const unsureText = (t) => `port ${t.port} 上的程式沒有回應，無法確認 ${t.name} 是不是還在執行。確認之前不能更新、解除安裝或清除資料。`;
 // 有新版（已檢查過、版本相符）：側欄黃點、總覽「更新」鈕與指標
 function updateOffer(t) {
   const c = t && updateChecks.get(t.id);
@@ -252,11 +255,12 @@ function peekUpdates() {
 }
 function navDotState(t) {
   const s = toolState(t);
+  if (unsure(t)) return 'unsure';
   if (s === 'stopped' && t.crash) return 'crashed';
   return s === 'stopped' && updateOffer(t) ? 'update' : s;
 }
 const DOT = { busy: 'tb-dot tb-dot--busy', running: 'tb-dot tb-dot--ok', missing: 'tb-dot tb-dot--danger', stopped: 'tb-dot',
-  update: 'tb-dot tb-dot--warn', crashed: 'tb-dot tb-dot--danger' };
+  update: 'tb-dot tb-dot--warn', unsure: 'tb-dot tb-dot--warn', crashed: 'tb-dot tb-dot--danger' };
 const BADGE = {
   busy: ['tb-badge tb-badge--accent', '處理中'], running: ['tb-badge tb-badge--ok', '執行中'],
   missing: ['tb-badge tb-badge--danger', '未安裝'], stopped: ['tb-badge', '未啟動'],
@@ -270,6 +274,7 @@ function stateLabel(t) {
     const r = t.running;
     return `v${t.version} · 127.0.0.1:${r.port} · pid ${r.pid}${r.managed ? '' : '（外部啟動）'}`;
   }
+  if (unsure(t)) return `v${t.version} · 無法確認是不是在執行`;
   return t.web ? `v${t.version}` : `v${t.version} · 只有 CLI`;
 }
 
@@ -549,7 +554,8 @@ function renderTool() {
   els.btnPopout.classList.toggle('tb-hidden', s !== 'running');
   els.toolNote.classList.add('tb-hidden');
   els.btnStop.title = external ? '外部啟動的工具：Hub 會先請它自己關閉' : '';
-  els.toolBadge.textContent = external ? '外部啟動' : BADGE[s][1];
+  els.toolBadge.textContent = external ? '外部啟動' : unsure(t) ? '無法確認' : BADGE[s][1];
+  if (unsure(t)) els.toolBadge.className = 'tb-badge tb-badge--warn';
 
   if (s === 'running') {
     els.placeholder.classList.add('tb-hidden');
@@ -564,6 +570,7 @@ function renderTool() {
   let hint = '';
   if (!t.installed) hint = `${t.error || '未安裝'}。請執行 Setup.bat。`;
   else if (!t.web && t.cli) hint = '開啟後會在新的終端機視窗執行。';
+  else if (unsure(t)) hint = unsureText(t);
   else if (state.lastError[t.id]) hint = `上次啟動失敗：${state.lastError[t.id]}`;
   else if (t.crash) hint = crashText(t);
   renderPlaceholder(t.name, t.desc || '', toolIconHtml(t, { size: 20 }), hint);
@@ -710,11 +717,12 @@ function renderDash() {
     ic.innerHTML = toolIconHtml(t, { anim: 'pop' });
     top.appendChild(ic);
     top.appendChild(el('span', 'hub-tool-card__name', t.name));
-    top.appendChild(el('span', DOT[s === 'stopped' && t.crash ? 'crashed' : s] + (s === 'running' && !t.running.managed ? ' hub-dot--external' : '')));   // 右上狀態點：綠／藍 pulse／灰／紅（ui-kit tb-dot）；外部啟動為空心
+    top.appendChild(el('span', DOT[unsure(t) ? 'unsure' : s === 'stopped' && t.crash ? 'crashed' : s] + (s === 'running' && !t.running.managed ? ' hub-dot--external' : '')));   // 右上狀態點：綠／藍 pulse／灰／紅（ui-kit tb-dot）；外部啟動為空心
     card.appendChild(top);
 
     let stateText = BADGE[s][1];
     if (s === 'busy') stateText = busyLabel(busy);
+    else if (unsure(t)) stateText = '無法確認';
     else if (s === 'stopped' && t.crash) stateText = '意外結束';
     else if (s === 'running' && toolJobs(t).length) stateText = `${toolJobs(t).length} 個工作進行中`;
     card.appendChild(el('div', 'hub-tool-card__state', stateText));
@@ -723,11 +731,12 @@ function renderDash() {
     if (s === 'running') sub = `127.0.0.1:${t.running.port} · v${t.version}${t.running.managed ? '' : ' · 外部啟動'}`;
     else if (s === 'busy') sub = t.version ? `v${t.version}` : '';
     else if (s === 'missing') sub = t.error || '未安裝';
+    else if (unsure(t)) sub = `port ${t.port} 上的程式沒有回應`;
     else if (t.crash) sub = crashText(t);
     else sub = [t.runtimeDetail, t.version ? `v${t.version}` : ''].filter(Boolean).join(' · ');
     const stale = s === 'running' ? jobsStale(t) : '';
     if (stale) sub = stale;
-    card.appendChild(el('div', 'tb-muted tb-small hub-tool-card__sub' + (stale ? ' hub-tool-card__sub--warn' : ''), sub));
+    card.appendChild(el('div', 'tb-muted tb-small hub-tool-card__sub' + (stale || unsure(t) ? ' hub-tool-card__sub--warn' : ''), sub));
 
     // 操作鈕常駐（0.6.0）：未啟動→啟動；執行中→開啟、停止、新視窗；有新版→更新。規則與工具頁相同。
     if (busy) card.classList.add('is-busy-acts');
@@ -758,7 +767,8 @@ function renderDash() {
       const offer = updateOffer(t);
       if (offer && (s === 'stopped' || s === 'running' || busy === 'update')) {
         const ub = btn('hub-btn-update', busy === 'update' ? '更新中…' : `更新 v${offer.version}`, 'download', 'bounce', () => applyUpdate(t));
-        ub.disabled = Boolean(busy);
+        ub.disabled = Boolean(busy) || unsure(t);
+        if (unsure(t)) ub.title = unsureText(t);
         ub.classList.toggle('is-busy', busy === 'update');
       }
       if (s === 'running' && t.web) {
@@ -978,7 +988,7 @@ function renderMetrics() {
   };
   box.replaceChildren(
     metric(run.length ? 'ok' : '', '執行中的工具', `${run.length} / ${tools.length}`,
-      run.length ? run.map((t) => t.name).join('、') + (ext ? `（${ext} 個外部啟動）` : '') : '都沒有在執行'),
+      run.length ? run.map((t) => t.name).join('、') + (ext ? `（${ext} 個外部啟動）` : '') : (tools.some(unsure) ? `${tools.filter(unsure).length} 個無法確認` : '都沒有在執行')),
     metric(newer.length ? 'warn' : '', '可以更新', pending && !newer.length ? '…' : newer.length,
       newer.length ? newer.join('、') : pending ? '檢查中' : errors ? `${errors} 個查不到新版` : '都是最新版',
       upd.length ? () => { state.page = 'manage'; setUrl(); renderAll(); } : hubOffer ? openHubUpdate : null,
@@ -1759,7 +1769,8 @@ async function openUpdateAll() {
     box.type = 'checkbox';
     box.value = t.id;
     box.dataset.version = offer.version;
-    const blocked = t.running && !t.running.managed ? '在 Hub 外啟動，請先關閉'
+    const blocked = unsure(t) ? `port ${t.port} 上的程式沒有回應，無法確認是不是還在執行`
+      : t.running && !t.running.managed ? '在 Hub 外啟動，請先關閉'
       : jobs ? `有 ${jobs} 個工作在進行，這次不更新`
       : t.running && t.jobs && t.jobsInfo && t.jobsInfo.status !== 'ok' ? '查不到目前的工作狀態，這次不更新' : state.busy[t.id] ? '處理中' : '';
     box.checked = !blocked;
@@ -3037,7 +3048,7 @@ function paletteItems() {
   const add = (group, label, iconHtml, run, keys = '', hint = '') => out.push({ group, label, iconHtml, run, keys, hint });
   for (const t of visibleTools()) {
     const s = toolState(t);
-    const hint = t.url ? '網站連結' : s === 'running' ? '執行中' : s === 'missing' ? '未安裝' : updateOffer(t) ? `有新版 v${updateOffer(t).version}` : '未啟動';
+    const hint = t.url ? '網站連結' : s === 'running' ? '執行中' : s === 'missing' ? '未安裝' : unsure(t) ? '無法確認' : updateOffer(t) ? `有新版 v${updateOffer(t).version}` : '未啟動';
     add('工具', t.name, toolIconHtml(t), () => (t.url ? openLink(t) : select(t.id)), `${t.id} ${t.desc || ''} tool 工具`, hint);
   }
   add('頁面', '總覽', icon('layout-dashboard'), openDash, 'dashboard home overview zonglan');
@@ -3051,7 +3062,7 @@ function paletteItems() {
     if (t.url || !t.installed || !(t.web || t.cli) || state.busy[t.id]) continue;
     if (toolState(t) === 'stopped') add('指令', `啟動 ${t.name}`, icon('play'), () => startTool(t.id), `start run ${t.id}`);
     if (toolState(t) === 'running') add('指令', `停止 ${t.name}`, icon('square'), () => stopTool(t.id), `stop ${t.id}`);
-    if (updateOffer(t)) add('指令', `更新 ${t.name} 到 v${updateOffer(t).version}`, icon('download'), () => applyUpdate(t), `update ${t.id}`);
+    if (updateOffer(t) && !unsure(t)) add('指令', `更新 ${t.name} 到 v${updateOffer(t).version}`, icon('download'), () => applyUpdate(t), `update ${t.id}`);
   }
   const cur = TbTheme.get();
   for (const k of TbTheme.styles) {
