@@ -1,4 +1,5 @@
 """Hub 的 HTTP 安全規則（spec/TOOL-SPEC.md 第 5 節）。用法：python security_test.py [PowerShell 執行檔]"""
+import http.client
 import subprocess
 import unittest
 
@@ -20,6 +21,15 @@ class HubSecurity(HubTestCase):
     def test_head_cannot_shut_down_hub(self):
         self.assertEqual(self.request('HEAD', '/api/shutdown', EVIL)[0], 405)
         self.assert_running()
+
+    def test_head_changes_nothing_and_lists_allowed_methods(self):
+        self.assertTrue(self.post('/api/focus', {'tool': 'build-runner'})['ok'])
+        c = http.client.HTTPConnection('127.0.0.1', self.port, timeout=30)
+        self.addCleanup(c.close)
+        c.request('HEAD', '/api/tools?page=1')
+        r = c.getresponse()
+        self.assertEqual((r.status, r.getheader('Allow'), r.read()), (405, 'GET, POST', b''))
+        self.assertEqual(self.get('/api/tools?page=1')['focus'], 'build-runner')   # 焦點只給一次，HEAD 不能拿走
 
     def test_other_methods_cannot_shut_down_hub(self):
         for method in ('GET', 'PUT', 'DELETE', 'OPTIONS', 'PATCH'):

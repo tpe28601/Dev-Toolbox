@@ -1234,6 +1234,7 @@ function Send-Response($hctx, [int]$code, [string]$contentType, [byte[]]$bodyByt
         # 請瀏覽器給這個 origin 獨立的執行緒：工具畫面忙碌時 Hub 不會跟著停住
         $resp.Headers.Add('Origin-Agent-Cluster', '?1')
         $resp.ContentLength64 = $bodyBytes.Length
+        if ($code -eq 405) { $resp.Headers.Add('Allow', 'GET, POST') }   # RFC 9110 規定 405 要列出允許的方法
         if ($bodyBytes.Length -gt 0) {
             $stream = $resp.OutputStream
             $async = $stream.BeginWrite($bodyBytes, 0, $bodyBytes.Length, $null, $null)
