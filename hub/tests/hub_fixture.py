@@ -1,7 +1,9 @@
 """測試共用：把 Hub 複製到暫存資料夾執行，不碰正在使用的 Hub、工具與資料。"""
 import http.client
+import itertools
 import json
 import os
+import random
 import re
 import shutil
 import socket
@@ -46,10 +48,32 @@ server.serve_forever()
 '''
 
 
+def dynamic_ports():
+    """系統會自動分配給對外連線的 port 範圍（第一個、最後一個）。"""
+    if os.name != 'nt':
+        with open('/proc/sys/net/ipv4/ip_local_port_range') as f:
+            first, last = map(int, f.read().split())
+        return first, last
+    text = subprocess.run(['netsh', 'int', 'ipv4', 'show', 'dynamicport', 'tcp'], capture_output=True).stdout
+    first, count = map(int, re.findall(rb':\s*(\d+)', text)[-2:])   # 文字依系統語言不同，只看數字：起始 port、數量
+    return first, first + count - 1
+
+
+FIRST, LAST = dynamic_ports()
+
+
 def free_port():
-    with socket.socket() as s:
-        s.bind(('127.0.0.1', 0))
-        return s.getsockname()[1]
+    """避開自動分配的範圍，否則測試途中 port 可能被別的連線用掉。"""
+    for attempt in itertools.count():
+        port = random.randrange(10000, 65000)
+        if FIRST <= port <= LAST and attempt < 1000:   # 整段都是自動分配的電腦避不開
+            continue
+        with socket.socket() as s:
+            try:
+                s.bind(('127.0.0.1', port))
+                return port
+            except OSError:
+                pass   # 使用中，或被系統保留
 
 
 class HubTestCase(unittest.TestCase):
@@ -85,6 +109,13 @@ class HubTestCase(unittest.TestCase):
         return port
 
     def start_hub(self):
+        for attempt in range(3):
+            ready = self.launch_hub()
+            if ready.startswith('READY') or self.hub.wait(20) != 5:   # 5：port 剛好被別的程式用掉，換一個再試
+                break
+        self.assertEqual(ready, f'READY http://127.0.0.1:{self.port}')   # 舊版 Hub 更新時只讀第一行
+
+    def launch_hub(self):
         self.port = free_port()
         self.hub = subprocess.Popen(
             [SHELL, '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', os.path.join(self.inst, 'hub', 'Hub-Web.ps1'),
@@ -95,7 +126,7 @@ class HubTestCase(unittest.TestCase):
         self.output = []
         self.reader = threading.Thread(target=lambda: self.output.extend(self.hub.stdout), daemon=True)
         self.reader.start()
-        self.assertEqual(ready, f'READY http://127.0.0.1:{self.port}')   # 舊版 Hub 更新時只讀第一行
+        return ready
 
     def stop_hub(self):
         if self.hub.poll() is None:
