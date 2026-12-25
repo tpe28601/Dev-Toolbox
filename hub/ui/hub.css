@@ -121,8 +121,6 @@
 .hub-shell .tb-nav__item[aria-current="page"]::before { left: 3px; top: 9px; bottom: 9px; }
 .hub-side .tb-brand { position: relative; }
 .hub-side-toggle { margin-left: auto; flex: none; }
-.hub-nav--danger { color: var(--tb-danger); }
-.hub-nav--danger:hover { color: var(--tb-danger); background: var(--tb-danger-soft); border-color: transparent; }
 .hub-side-bottom { display: flex; flex-direction: column; gap: 2px; }
 /* 外部啟動（不是 Hub 開的）工具：空心綠點 */
 .tb-dot.hub-dot--external { background: transparent; box-shadow: inset 0 0 0 2px var(--tb-ok); }
@@ -676,7 +674,7 @@ button.hub-act-tool { cursor: pointer; }
 .hub-update-list__text { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .hub-update-list__warn { color: var(--tb-warn); }
 
-/* ----- 側欄：需要注意的狀況、「還有 N 個工具」、底部常用鈕排成一列 ----- */
+/* ----- 側欄：需要注意的狀況、「還有 N 個工具」、主題與說明各半 ----- */
 .hub-nav__mark { display: inline-flex; flex: none; margin-left: auto; }
 .hub-nav__mark--warn { color: var(--tb-warn); }
 .hub-nav__mark--danger { color: var(--tb-danger); }
@@ -696,8 +694,21 @@ button.hub-act-tool { cursor: pointer; }
 @media (min-width: 961px) {
   :root:not([data-hub-rail]) .hub-side-bottom { flex-flow: row wrap; }
   :root:not([data-hub-rail]) .hub-side-bottom .tb-nav__item { flex: 1 0 100%; box-sizing: border-box; }
-  :root:not([data-hub-rail]) .hub-side-bottom :is(#navTheme, #navDocs, #navShutdown) { flex: 0 0 auto; width: auto; padding: 0 9px; }
-  :root:not([data-hub-rail]) .hub-side-bottom #navTheme { padding-left: 18px; }
-  :root:not([data-hub-rail]) .hub-side-bottom #navShutdown { margin-left: auto; }
-  :root:not([data-hub-rail]) .hub-side-bottom :is(#navTheme, #navDocs) :is(.tb-nav__label, .hub-ext) { display: none; }
+  :root:not([data-hub-rail]) .hub-side-bottom :is(#navTheme, #navDocs) { flex: 1 1 0; width: auto; }
+}
+
+/* 關閉 HUB：放在最底下的位址列右側，平常不搶眼；滑過或鍵盤聚焦才變紅並顯示名稱 */
+.hub-foot-power { margin-left: auto; }
+.hub-foot-power__label { display: none; font-size: var(--tb-fs-xs); font-weight: 600; white-space: nowrap; }
+.hub-foot-power:hover, .hub-foot-power:focus-visible { color: var(--tb-danger); background: var(--tb-danger-soft); }
+.hub-foot-power:hover > .tb-icon[data-anim="pulse"] { animation: hub-pulse .3s ease; }
+@media (min-width: 641px) {
+  .hub-side .hub-foot-power { margin-left: auto; }
+  :root[data-hub-rail] .hub-side .tb-side__foot.hub-side-foot { flex-wrap: wrap; gap: 2px; }
+  :root[data-hub-rail] .hub-side .hub-side-foot > span { display: none; }
+  :root[data-hub-rail] .hub-side .hub-foot-power { order: -1; margin: 0; }
+}
+@media (min-width: 961px) {
+  :root:not([data-hub-rail]) .hub-side .hub-foot-power:is(:hover, :focus-visible) { display: inline-flex; align-items: center; justify-content: center; gap: 5px; width: auto; padding: 0 8px; }
+  :root:not([data-hub-rail]) .hub-foot-power:is(:hover, :focus-visible) .hub-foot-power__label { display: inline; }
 }

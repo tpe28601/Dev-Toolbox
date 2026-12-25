@@ -2014,10 +2014,10 @@ document.addEventListener('tb-theme-change', () => { syncThemeControls(); postTh
 
 // ---------- 側欄深淺色快速切換（light → dark → system 循環） ----------
 const THEME_NEXT = { light: 'dark', dark: 'system', system: 'light' };
-const THEME_META = { light: ['sun', '淺色'], dark: ['moon', '深色'], system: ['monitor', '跟隨系統'] };
+const THEME_META = { light: ['sun', '淺色'], dark: ['moon', '深色'], system: ['contrast', '跟隨系統'] };
 function renderThemeBtn() {
   const [ic, label] = THEME_META[TbTheme.get().mode] || THEME_META.system;
-  els.navTheme.innerHTML = icon(ic, { anim: ic === 'sun' ? 'spin' : ic === 'moon' ? 'wiggle' : 'pop' }) + `<span class="tb-nav__label">主題：${label}</span>`;
+  els.navTheme.innerHTML = icon(ic, { anim: ic === 'sun' ? 'spin' : ic === 'moon' ? 'wiggle' : 'pop' }) + `<span class="tb-nav__label">主題</span>`;
   els.navTheme.title = `目前主題：${label}（點擊切換：淺色 → 深色 → 跟隨系統）`;
 }
 els.navTheme.addEventListener('click', (ev) => {
@@ -3287,7 +3287,7 @@ new MutationObserver(syncNavFade).observe(els.nav, { childList: true });
     const h = await apiGet('/api/health');
     state.hub = h;
     els.hubVersion.textContent = `Hub v${h.version}`;
-    els.hubInfo.textContent = `127.0.0.1:${h.port} · 只綁本機`;
+    els.hubInfo.textContent = `127.0.0.1:${h.port}`;
     // 側欄收合時只顯示盾牌圖示：滑過看完整位址，點一下複製網址
     $('hubInfoIcon').title = `http://127.0.0.1:${h.port}（只綁本機，點一下複製網址）`;
     $('hubInfoIcon').dataset.url = `http://127.0.0.1:${h.port}`;
