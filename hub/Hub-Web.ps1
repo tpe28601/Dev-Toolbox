@@ -71,7 +71,7 @@ foreach ($d in @($script:DataDir, (Join-Path $script:DataDir 'jobs'))) {
 . (Join-Path $PSScriptRoot 'Tool-Library.ps1')
 function Get-Tools { Get-HubLibraryTools -IncludeCatalog }
 
-# 上次安裝到一半中斷的工具，改回原本的版本。回傳 @{ notes = 要寫進記錄的說明; folders = 可以刪除的暫存資料夾 }
+# 上次安裝到一半中斷的工具，改回原本的版本。回傳 @{ notes = 要寫進記錄的說明; folders、files = 可以刪除的暫存資料夾和檔案 }
 function Restore-InterruptedTools {
     $stores = @(foreach ($id in $script:OfficialToolNames.Keys) { , @($ToolUpdateStore, $id) })
     foreach ($record in (Get-ToolLibrary).imports) {
@@ -91,6 +91,9 @@ function Restore-InterruptedTools {
         $done.folders += @(Get-ChildItem -LiteralPath $root -Directory -Force -ErrorAction SilentlyContinue |
             Where-Object { $_.Name -cmatch '^\.removed-[0-9a-f]{32}$' -and -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) } | ForEach-Object FullName)
     }
+    # 下載途中被結束時留下的套件。下載最多 10 分鐘，超過 1 小時的一定不是別的 Hub 正在用的
+    $done.files = @(Get-ChildItem -LiteralPath ([IO.Path]::GetTempPath()) -File -Filter 'dev-toolbox-dl-*.zip' -ErrorAction SilentlyContinue |
+        Where-Object { $_.Name -cmatch '^dev-toolbox-dl-[0-9a-f]{32}\.zip$' -and $_.LastWriteTime -lt (Get-Date).AddHours(-1) } | ForEach-Object FullName)
     return $done
 }
 
@@ -2761,8 +2764,12 @@ if ($OpenBrowser) { Open-HubWindow $url ((Get-HubSettings).appWindow) }
 # 設定「關閉 Hub 後工具繼續執行」時留著不動
 $pendingCtx = $null
 Start-JobWatch
-if ($interrupted.folders.Count) {
-    [void](Start-HubTask { param($folders) foreach ($f in $folders) { try { [IO.Directory]::Delete($f, $true) } catch { } } } @(, $interrupted.folders))
+if ($interrupted.folders.Count -or $interrupted.files.Count) {
+    [void](Start-HubTask {
+        param($folders, $files)
+        foreach ($f in $folders) { try { [IO.Directory]::Delete($f, $true) } catch { } }
+        foreach ($f in $files) { try { [IO.File]::Delete($f) } catch { } }
+    } @($interrupted.folders, $interrupted.files))
 }
 try {
     while (-not $script:Shutdown) {

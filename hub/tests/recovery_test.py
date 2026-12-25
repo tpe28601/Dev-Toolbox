@@ -1,6 +1,7 @@
 """安裝或更新到一半中斷後的復原。用法：python recovery_test.py [PowerShell 執行檔]"""
 import os
 import subprocess
+import time
 import unittest
 
 from hub_fixture import SHELL, HubTestCase
@@ -62,6 +63,19 @@ class InterruptedUpdate(HubTestCase):
             os.makedirs(os.path.join(path, 'x'))
         self.start_hub()
         self.assertTrue(self.until(lambda: not any(map(os.path.exists, trash))))
+
+    def test_old_download_is_cleaned_up(self):
+        temp = os.path.join(self.root, 'tmp')
+        os.makedirs(temp)
+        self.env.update(TEMP=temp, TMP=temp, TMPDIR=temp)
+        old, new, other = (os.path.join(temp, x) for x in ('dev-toolbox-dl-' + '0' * 32 + '.zip', 'dev-toolbox-dl-' + '1' * 32 + '.zip', 'mine.zip'))
+        for path in (old, new, other):
+            self.write(path, 'x')
+        for path in (old, other):
+            os.utime(path, (time.time() - 7200,) * 2)
+        self.start_hub()
+        self.assertTrue(self.until(lambda: not os.path.exists(old)))
+        self.assertTrue(os.path.exists(new) and os.path.exists(other))   # 新的可能是另一個 Hub 正在下載
 
     def stop_hub_and_read(self):
         self.post('/api/shutdown')
