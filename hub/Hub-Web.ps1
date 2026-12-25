@@ -390,7 +390,8 @@ function Read-LogTail([string]$Path) {
     return $text.TrimStart([char]0xFEFF)
 }
 
-function Get-ToolStatus($t) {
+# $Strict：會刪除檔案或換版本的操作用。port 上的程式沒有回應時擲例外，不當成沒有在執行
+function Get-ToolStatus($t, [switch]$Strict) {
     # 執行中資訊：優先看 Hub 自己spawn 的行程，再探測預設 port 上是否有現成服務。
     if ($script:ToolProcs.ContainsKey($t.Id)) {
         $e = $script:ToolProcs[$t.Id]
@@ -400,13 +401,39 @@ function Get-ToolStatus($t) {
     if ($t.Installed -and $t.Manifest.web) {
         $dp = [int]$t.Manifest.web.defaultPort
         if (-not (Test-PortFree $dp)) {
-            $h = Invoke-ToolHttp "http://127.0.0.1:$dp$($t.Manifest.web.health)" 'GET' 400
+            $h = if ($Strict) { Read-ToolHealth $t $dp } else { Invoke-ToolHttp "http://127.0.0.1:$dp$($t.Manifest.web.health)" 'GET' 400 }
             if ($h -and $h.ok -and [string]$h.id -eq $t.Id) {
                 return [pscustomobject]@{ port = $dp; url = "http://127.0.0.1:$dp"; pid = [int]$h.pid; managed = $false }
             }
         }
     }
     return $null
+}
+
+# 問 port 上的程式是不是這個工具（最多 0.4 秒）。有回答但不是健康檢查的內容，就是別的程式，回傳 $null；沒有回答就擲例外
+function Read-ToolHealth($t, [int]$ToolPort) {
+    $response = $null
+    try {
+        $request = [System.Net.HttpWebRequest]::Create("http://127.0.0.1:$ToolPort$($t.Manifest.web.health)")
+        $request.Timeout = 400
+        $request.ReadWriteTimeout = 400
+        $request.AllowAutoRedirect = $false
+        $response = $request.GetResponse()
+        $reader = New-Object System.IO.StreamReader($response.GetResponseStream())
+        $text = $reader.ReadToEnd()
+        try { return ($text | ConvertFrom-Json) } catch { return $null }
+    } catch {
+        $failure = $_.Exception
+        while ($failure -and $failure -isnot [System.Net.WebException]) { $failure = $failure.InnerException }
+        if ($failure.Response) {
+            $status = [int]$failure.Response.StatusCode
+            $failure.Response.Close()
+            if ($status -lt 500) { return $null }
+        }
+    } finally { if ($response) { $response.Close() } }
+    $script:ListenCache.At = [datetime]::MinValue   # 可能剛剛關閉，監聽表還是舊的
+    if (Test-PortFree $ToolPort) { return $null }
+    throw @{ code = 'TOOL_UNKNOWN'; message = "port $ToolPort 上的程式沒有回應，無法確認 $($t.Name) 是不是還在執行。請先關閉它，或稍後再試。" }
 }
 
 # 啟動分兩段：Start-ToolBegin 只負責開行程（立即回傳），Step-ToolStart 每次檢查一下 READY 行。
@@ -1229,7 +1256,7 @@ function Update-ToolLibrary($Body) {
         'uninstall' {
             if ($Body.confirm -isnot [bool] -or -not $Body.confirm -or $tool.Source -ne 'managed') { throw '只能解除安裝由 Hub 下載的工具。' }
             Assert-ToolIdle $id
-            if (Get-ToolStatus $tool) { throw '請先關閉工具，再解除安裝。' }
+            if (Get-ToolStatus $tool -Strict) { throw '請先關閉工具，再解除安裝。' }
             Remove-HubDirectory $ToolUpdateStore $id
             $script:ToolUpdateOffers.Remove($id)
             $library.hidden = @($library.hidden | Where-Object { $_ -cne $id })
@@ -1246,7 +1273,7 @@ function Update-ToolLibrary($Body) {
                 }
             }
             Assert-ToolIdle $id
-            if (Get-ToolStatus $tool) { throw '請先關閉工具，再清除資料。' }
+            if (Get-ToolStatus $tool -Strict) { throw '請先關閉工具，再清除資料。' }
             Remove-HubDirectory (Get-ToolDataRoot) $id
             return
         }
@@ -1623,8 +1650,9 @@ function Step-UpdateQueue {
             'check' {
                 if (-not (Test-JobsFresh $q.Ask)) { return }
                 $t = Get-UpdatableTool $row.id
-                $running = if ($row.Kind -eq 'tool') { Get-ToolStatus $t }
-                $why = if ([string]$t.Version -cne $row.from) { '版本已經變了，請重新檢查更新' }
+                $unknown = ''
+                $running = if ($row.Kind -eq 'tool') { try { Get-ToolStatus $t -Strict } catch { $unknown = Get-ErrorMessage $_ } }
+                $why = if ($unknown) { $unknown } elseif ([string]$t.Version -cne $row.from) { '版本已經變了，請重新檢查更新' }
                     elseif ($script:ToolStarting.ContainsKey($row.id)) { '工具正在啟動' }
                     elseif ($running -and -not $running.managed) { '在 Hub 外啟動，請先關閉' }
                     elseif ($running) { Get-ToolBusyReason $row.id }
@@ -1690,7 +1718,7 @@ function Step-UpdateJob {
                 }
                 'status' {
                     if ($script:ToolStarting.ContainsKey($id)) { return }   # 下載期間按了啟動：等它啟動完（最多 30 秒）再看
-                    $answer.value = Get-ToolStatus $j.Tool
+                    $answer.value = Get-ToolStatus $j.Tool -Strict
                 }
                 'version' { $answer.value = [string](Get-Tools | Where-Object Id -CEQ $id).Version }
                 'busy' {
@@ -2192,7 +2220,7 @@ function Route-Request($req, $ctx) {
             if ($kind -eq 'hub' -and -not $restart) { throw '請確認重新啟動 Hub。' }
             if ($kind -eq 'tool') {
                 if ($script:ToolStarting.ContainsKey($t.Id)) { throw @{ code = 'ALREADY_STARTING'; message = '工具正在啟動，請等它啟動完成再更新。' } }
-                $running = Get-ToolStatus $t
+                $running = Get-ToolStatus $t -Strict
                 if ($running -and -not $running.managed) { throw '請先關閉在 Hub 外啟動的工具，再重新更新。' }
                 if ($running -and -not $restart) { throw '工具已開始執行，請重新檢查更新並確認重新啟動。' }
             }

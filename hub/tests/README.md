@@ -7,6 +7,7 @@
 | 指令（在 repo 根目錄執行） | 內容 |
 | --- | --- |
 | `python hub\tests\security_test.py` | 來源檢查：其他網頁不能操作 Hub |
+| `python hub\tests\unanswered_test.py` | 在 Hub 外啟動的工具沒有回應時，不刪除資料、不換版本 |
 | `python hub\tests\hub_test.py` | 啟動、切換版本、全部更新、通知、重設、更新 Hub；也會執行這個資料夾的 `.ps1` |
 | `python hub\tests\update_test.py <項目> <repo>` | 背景安裝與取消；項目是 `activity`、`download`、`extract`、`batch`、`hubself`、`ui` |
 | `python hub\tests\download_stall_test.py <repo>` | 下載停住時會自己逾時（只列出結果，要自己看） |
