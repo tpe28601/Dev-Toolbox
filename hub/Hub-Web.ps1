@@ -82,7 +82,8 @@ function Restore-InterruptedTools {
     foreach ($s in $stores) {
         $r = Restore-InterruptedUpdate $s[0] $s[1]
         $done.folders += @($r.leftovers)
-        if ($null -ne $r.version) { $done.notes += "$($s[1]) 上次更新沒有完成，已改用 $(if ($r.version) { "v$($r.version)" } else { '更新前的狀態' })。" }
+        if ($r.upgraded) { $done.notes += "$($s[1]) 上次更新沒有完成。新版可能已經升級資料，舊版打不開，所以使用 v$($r.version)。" }
+        elseif ($null -ne $r.version) { $done.notes += "$($s[1]) 上次更新沒有完成，已改用 $(if ($r.version) { "v$($r.version)" } else { '更新前的狀態' })。" }
         foreach ($path in $r.unknown) { $done.notes += "$($s[1]) 有認不出內容的備份，沒有刪除：$path" }
     }
     # 解除安裝或清除資料時已經移走、但沒有刪完的
@@ -1314,10 +1315,7 @@ function Get-UpdatableTool([string]$Id) {
     return $tool[0]
 }
 
-# 資料格式升級過、舊版打不開的界線：目前版本（或留在本機的資料）已經過了這一版，就不能裝更早的版本
-$script:ToolDataFloor = @{
-    'kvm-scope' = @{ version = '0.8.0'; reason = '0.8.0 升級了記憶資料庫，更早的版本打不開升級後的資料，所以不能退回。' }
-}
+# 目前版本（或留在本機的資料）已經過了資料升級的界線（Tool-Updates.ps1 的 $ToolDataFloor），就不能裝更早的版本
 function Get-ToolVersionBlock($Tool, [string]$Version) {
     $floor = $script:ToolDataFloor[$Tool.Id]
     if (-not $floor -or (ConvertTo-ToolVersion $Version) -ge [version]$floor.version) { return '' }

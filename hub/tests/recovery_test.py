@@ -18,14 +18,14 @@ class InterruptedUpdate(HubTestCase):
                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         output = r.stdout.decode('utf-8', 'replace')
         print(output)
-        self.assertEqual((r.returncode, 'FAIL' in output, output.count("PASS")), (0, False, 26), output)
+        self.assertEqual((r.returncode, 'FAIL' in output, output.count("PASS")), (0, False, 34), output)
 
     def test_hub_goes_back_to_previous_version_on_start(self):
         store = os.path.join(self.inst, 'updates', 'build-runner')
         for version in ('0.1.0', '0.2.0'):
             self.add_tool('build-runner', f'updates/build-runner/{version}', version)
         self.write(os.path.join(store, 'active.txt'), '0.2.0')
-        self.write(os.path.join(store, 'previous.txt'), '0.1.0\n0.2.0\n\n')
+        self.write(os.path.join(store, 'previous.txt'), '0.1.0\n0.2.0\n\n0.1.0\n')
         os.makedirs(os.path.join(store, '.stage-0123abcd', 'payload'))
         os.makedirs(os.path.join(store, '.mine'))
         self.start_hub()

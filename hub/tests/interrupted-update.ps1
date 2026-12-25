@@ -94,7 +94,9 @@ $r = Restore-InterruptedUpdate $store $id
 Test-Case '另一個安裝正在進行時不動' "$(Read-Text 'active.txt') $($r.leftovers.Count)" '0.0.2 0'
 $lock.Dispose()
 
-New-Case; Stop-InstallAt 'after'; [void](Restart-Hub)
+New-Case; Stop-InstallAt 'after'
+Test-Case '紀錄裡有更新前實際使用的版本' ((Read-Text 'previous.txt') -replace "`n", '|') '0.0.1|0.0.2||0.0.1|'
+[void](Restart-Hub)
 Test-Case '改回後不留下沒有完成的指定版本' (Read-Text 'pinned.txt') '（沒有）'
 New-Case; Write-Text "$dir/pinned.txt" '0.0.1'; Stop-InstallAt 'after'; [void](Restart-Hub)
 Test-Case '指定的版本比內附版舊，改回後仍然使用' (Resolve-HubToolDir $store $id '0.0.3' 'bundled') (Join-Path $dir '0.0.1')
@@ -112,6 +114,27 @@ New-Case; Write-Text "$dir/0.0.2/junk" 'x'; Add-Version "$dir/.stage-0123abcd/st
 Test-Case '版本資料夾壞掉時換回完整的備份' (Restart-Hub) '0.0.1  old two 0'
 New-Case -Stored; Add-Version "$dir/.stage-0123abcd/stale" '0.0.2' 'older two'
 Test-Case '已經裝好、只差刪除舊檔' (Restart-Hub) '0.0.1  old two 0'
+
+# 新版可能已經升級資料，舊版打不開（KVM Scope 0.8.0）
+function Test-DataFloor($name, $from, $to, $current, $active, $expected) {
+    $script:id = 'kvm-scope'; $script:dir = Join-Path $store $id
+    if ([IO.Directory]::Exists($store)) { [IO.Directory]::Delete($store, $true) }
+    foreach ($v in '0.7.0', '0.8.0', '0.8.1') { Add-Version "$dir/$v" $v $v }
+    if ($to) { Write-UpdateJournal $dir $from $to $current }
+    Write-Text "$dir/active.txt" $active
+    if (-not $to) { Write-Text "$dir/pinned.txt" $from }
+    [void](Restart-Hub)
+    Test-Case $name "$(Read-Text 'active.txt') $(Read-Text 'previous.txt')" "$expected （沒有）"
+}
+$saved = $id, $dir
+Test-DataFloor '跨過資料升級的更新中斷：留在新版' '0.7.0' '0.8.1' '0.7.0' '0.8.1' '0.8.1'
+Test-DataFloor '跨過資料升級、指標變成空檔：用新版' '0.7.0' '0.8.1' '0.7.0' '' '0.8.1'
+Test-DataFloor '從內附版跨過資料升級：留在新版' '' '0.8.1' '0.7.0' '0.8.1' '0.8.1'
+Test-DataFloor '沒有跨過資料升級：照常改回' '0.8.0' '0.8.1' '0.8.0' '0.8.1' '0.8.0'
+Test-DataFloor '還沒切換就中斷：不換版本' '0.7.0' '0.8.1' '0.7.0' '0.7.0' '0.7.0'
+Test-DataFloor '第一次安裝中斷：照常改回' '' '0.8.1' '' '0.8.1' '（沒有）'
+Test-DataFloor '指標壞掉、指定的版本打不開資料：用最新版' '0.7.0' '' '' '' '0.8.1'
+$id, $dir = $saved
 
 $zip = Join-Path $Root 'new.zip'
 $offer = { [pscustomobject]@{ version = '0.0.2'; size = (Get-Item $zip).Length; sha256 = (Get-FileHash $zip -Algorithm SHA256).Hash; preparedZip = $zip } }

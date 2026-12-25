@@ -512,12 +512,13 @@ function Restore-ActiveToolVersion([string]$ToolStore, [string]$Version, [string
 }
 
 # ---------------- 安裝到一半中斷（程式被結束、斷電）的復原 ----------------
-# 替換檔案之前先寫 previous.txt：原本的版本、要換成的版本、原本的 pinned.txt，一行一個（空的版本是內附版或尚未安裝）。
+# 替換檔案之前先寫 previous.txt：原本的版本、要換成的版本、原本的 pinned.txt、原本實際使用的版本，一行一個
+#（空的版本是內附版或尚未安裝；第四行連內附版的版號也會寫）。
 # 新版確認能用、或已經改回原本的版本後刪除；還留著就代表上次沒有做完，由 Repair-ToolStore 改回去。
-function Write-UpdateJournal([string]$ToolStore, [string]$From, [string]$To) {
+function Write-UpdateJournal([string]$ToolStore, [string]$From, [string]$To, [string]$Current) {
     $pinned = Join-Path $ToolStore 'pinned.txt'
     $held = if ([IO.File]::Exists($pinned)) { [IO.File]::ReadAllText($pinned).Trim() } else { '' }
-    Write-FlushedText (Join-Path $ToolStore 'previous.txt') "$From`n$To`n$held`n"
+    Write-FlushedText (Join-Path $ToolStore 'previous.txt') "$From`n$To`n$held`n$(if ($From) { $From } else { $Current })`n"
 }
 
 function Remove-UpdateJournal([string]$ToolStore) {
@@ -537,16 +538,26 @@ function Test-ToolVersionDir([string]$Directory, [string]$Id, [string]$Version) 
     } catch { return $false }
 }
 
+# 資料格式升級過、舊版打不開的界線：用過這一版以後的版本，就不能再用更早的版本
+$script:ToolDataFloor = @{
+    'kvm-scope' = @{ version = '0.8.0'; reason = '0.8.0 升級了記憶資料庫，更早的版本打不開升級後的資料，所以不能退回。' }
+}
+function Test-BelowDataFloor([string]$Id, [string]$Version) {
+    $floor = $script:ToolDataFloor[$Id]
+    $number = ConvertTo-ToolVersion $Version
+    return [bool]($floor -and $number -and $number -lt [version]$floor.version)
+}
+
 # 呼叫前要先取得 update.lock。回傳 @{ version = 改用的版本（沒有改就是 $null；空字串是改回內附版或尚未安裝）;
-# leftovers = 可以刪除的暫存資料夾; unknown = 認不出內容、保留下來的暫存資料夾 }
+# upgraded = 更新中斷但留在新版; leftovers = 可以刪除的暫存資料夾; unknown = 認不出內容、保留下來的暫存資料夾 }
 function Repair-ToolStore([string]$ToolStore, [string]$Id) {
-    $result = @{ version = $null; leftovers = @(); unknown = @() }
+    $result = @{ version = $null; upgraded = $false; leftovers = @(); unknown = @() }
     $journalPath = Join-Path $ToolStore 'previous.txt'
     $journal = $null
     if ([IO.File]::Exists($journalPath)) {
         $lines = [IO.File]::ReadAllText($journalPath) -split "`n"
         # 內容不完整代表寫到一半就中斷，那時還沒開始替換
-        if ($lines.Count -ge 4) { $journal = @{ From = $lines[0]; To = $lines[1]; Held = $lines[2] } }
+        if ($lines.Count -ge 5) { $journal = @{ From = $lines[0]; To = $lines[1]; Held = $lines[2]; Current = $lines[3] } }
     }
     foreach ($stage in @(Get-ChildItem -LiteralPath $ToolStore -Directory -Force | Where-Object { $_.Name -cmatch '^\.stage-[0-9a-f]{8}$' -and -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) })) {
         # stale 是被換下來的同一版：新的沒有放好、不完整，或還沒確認能用時，搬回去。
@@ -574,8 +585,17 @@ function Repair-ToolStore([string]$ToolStore, [string]$Id) {
     $restoreHeld = $journal -and $active -cne $journal.To
     if ($journal -and ($active -ceq $journal.To -or ($active -and -not (ConvertTo-ToolVersion $active)) -or $pointerEmpty) -and
         (-not $journal.From -or (Test-ToolVersionDir (Join-Path $ToolStore $journal.From) $Id $journal.From))) {
-        $target = $journal.From
-        $restoreHeld = $true
+        if ((Test-BelowDataFloor $Id $journal.Current) -and $journal.To -and -not (Test-BelowDataFloor $Id $journal.To) -and
+            (Test-ToolVersionDir (Join-Path $ToolStore $journal.To) $Id $journal.To)) {
+            # 新版可能已經啟動過並升級資料，改回去會打不開，所以留在新版
+            $target = $journal.To
+            $restoreHeld = $false
+            $result.upgraded = $true
+            $result.version = $target
+        } else {
+            $target = $journal.From
+            $restoreHeld = $true
+        }
     }
     elseif ([IO.File]::Exists((Join-Path $ToolStore 'active.txt')) -and -not ((ConvertTo-ToolVersion $active) -and (Test-ToolVersionDir (Join-Path $ToolStore $active) $Id $active))) {
         # 指標壞掉又不知道原本的版本：先用使用者指定的版本，沒有才用最新的完整版本，不要變成沒有安裝
@@ -583,7 +603,8 @@ function Repair-ToolStore([string]$ToolStore, [string]$Id) {
             Sort-Object { ConvertTo-ToolVersion $_.Name } -Descending | Select-Object -First 1 -ExpandProperty Name
         $pinned = Join-Path $ToolStore 'pinned.txt'
         $held = if ($journal) { $journal.Held } elseif ([IO.File]::Exists($pinned)) { [IO.File]::ReadAllText($pinned).Trim() } else { '' }
-        if ((ConvertTo-ToolVersion $held) -and (Test-ToolVersionDir (Join-Path $ToolStore $held) $Id $held)) { $target = $held }
+        if ((ConvertTo-ToolVersion $held) -and (Test-ToolVersionDir (Join-Path $ToolStore $held) $Id $held) -and
+            (-not (Test-BelowDataFloor $Id $held) -or (Test-BelowDataFloor $Id $target))) { $target = $held }
     }
     if ($null -ne $target -and $target -cne $active) {
         $stage = Join-Path $ToolStore ('.stage-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
@@ -601,7 +622,7 @@ function Repair-ToolStore([string]$ToolStore, [string]$Id) {
 # 啟動時呼叫。正在安裝（拿不到 update.lock）就不動；復原失敗時紀錄還在，下次啟動再試
 function Restore-InterruptedUpdate([string]$Store, [string]$Id) {
     $toolStore = Join-Path $Store $Id
-    $nothing = @{ version = $null; leftovers = @(); unknown = @() }
+    $nothing = @{ version = $null; upgraded = $false; leftovers = @(); unknown = @() }
     if (-not [IO.Directory]::Exists($toolStore)) { return $nothing }
     $lock = $null
     try {
@@ -678,7 +699,7 @@ function Install-ToolRelease([string]$Store, $Tool, $Offer, [scriptblock]$Before
         $stale = Join-Path $stage 'stale'
         $moved = $false
         $replaced = $false
-        Write-UpdateJournal $toolStore $previous $Offer.version
+        Write-UpdateJournal $toolStore $previous $Offer.version $Tool.Version
         try {
             & $BeforeSwitch
             # A previous interrupted update may have prepared this version without activating it.

@@ -154,7 +154,7 @@ function Switch-StoredTool([string]$Store, $Tool, $Offer, [scriptblock]$BeforeSw
         if (-not $Offer.bundled -and -not (Test-StoredToolVersion $toolStore $Tool.Id $Offer.version)) { throw '本機的這個版本已經不在或不完整，請重新選擇。' }
         $previous = Read-ActiveToolVersion $toolStore
         [void][IO.Directory]::CreateDirectory($stage)
-        Write-UpdateJournal $toolStore $previous $(if ($Offer.bundled) { '' } else { $Offer.version })
+        Write-UpdateJournal $toolStore $previous $(if ($Offer.bundled) { '' } else { $Offer.version }) $Tool.Version
         try {
             & $BeforeSwitch
             Write-ActiveToolVersion $toolStore $(if ($Offer.bundled) { '' } else { $Offer.version }) $stage
