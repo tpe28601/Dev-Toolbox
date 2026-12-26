@@ -1199,21 +1199,22 @@ function Read-ClientRequest($hctx) {
     $r = $hctx.Request
     $headers = @{}
     foreach ($k in @($r.Headers.AllKeys)) { if ($k) { $headers[$k.ToLowerInvariant()] = [string]$r.Headers[$k] } }
-    $body = ''
-    if ($r.HasEntityBody) {
-        $sr = New-Object System.IO.StreamReader($r.InputStream, [System.Text.Encoding]::UTF8)
-        $buf = New-Object char[] 65536
-        $sb = New-Object System.Text.StringBuilder
-        while ($true) {
-            $n = $sr.Read($buf, 0, $buf.Length)
-            if ($n -le 0) { break }
-            [void]$sb.Append($buf, 0, $n)
-            if ($sb.Length -gt $script:MaxBodyChars) { break }   # 超過上限：Test-RequestAllowed 會回 413
-        }
-        $sr.Dispose()
-        $body = $sb.ToString()
+    [pscustomobject]@{ Method = [string]$r.HttpMethod; RawUrl = [string]$r.RawUrl; Headers = $headers; Body = '' }
+}
+
+# 讀請求內容。主迴圈會等，所以只在標頭檢查通過後讀，而且最多等 2 秒（頁面送來的內容都在本機，馬上就到齊）；逾時擲例外，由呼叫端切斷連線
+function Read-RequestBody($Request) {
+    if (-not $Request.HasEntityBody) { return '' }
+    $deadline = (Get-Date).AddSeconds(2)
+    $buf = New-Object byte[] 65536
+    $all = New-Object IO.MemoryStream
+    while ($all.Length -le $script:MaxBodyChars * 4) {   # UTF-8 一個字最多 4 bytes，超過就一定超過字數上限
+        $read = $Request.InputStream.ReadAsync($buf, 0, $buf.Length)
+        if (-not $read.Wait([Math]::Max(0, [int]($deadline - (Get-Date)).TotalMilliseconds))) { throw '請求內容沒有送完' }
+        if ($read.Result -le 0) { break }
+        $all.Write($buf, 0, $read.Result)
     }
-    [pscustomobject]@{ Method = [string]$r.HttpMethod; RawUrl = [string]$r.RawUrl; Headers = $headers; Body = $body }
+    return [Text.Encoding]::UTF8.GetString($all.ToArray()).TrimStart([char]0xFEFF)
 }
 
 # 送出中的回應。寫入在背景進行，主迴圈不等：對方已經斷線時，Windows 要約 10 秒才放棄，
@@ -1346,9 +1347,6 @@ function Test-RequestAllowed($req) {
     $ct = [string]$req.Headers['content-type']
     if (-not $ct.ToLowerInvariant().StartsWith('application/json')) {
         return @{ Status = 415; Code = 'UNSUPPORTED_MEDIA_TYPE'; Message = 'Content-Type 必須是 application/json' }
-    }
-    if ($req.Body -and $req.Body.Length -gt $script:MaxBodyChars) {
-        return @{ Status = 413; Code = 'PAYLOAD_TOO_LARGE'; Message = '請求內容超過 1 MB' }
     }
     return $null
 }
@@ -2624,6 +2622,10 @@ function Handle-Client($hctx) {
         $req = Read-ClientRequest $hctx
         $ctx = @{ Code = 200; Type = 'text/plain; charset=utf-8'; Bytes = $null }
         $deny = Test-RequestAllowed $req
+        if (-not $deny -and $req.Method -eq 'POST') {
+            $req.Body = Read-RequestBody $hctx.Request
+            if ($req.Body.Length -gt $script:MaxBodyChars) { $deny = @{ Status = 413; Code = 'PAYLOAD_TOO_LARGE'; Message = '請求內容超過 1 MB' } }
+        }
         try {
             if ($deny) {
                 if ($deny.Allow) { $hctx.Response.Headers.Add('Allow', [string]$deny.Allow) }

@@ -2,7 +2,9 @@
 import http.client
 import os
 import re
+import socket
 import subprocess
+import time
 import unittest
 
 from hub_fixture import REPO, HubTestCase
@@ -72,6 +74,25 @@ class HubSecurity(HubTestCase):
         for headers in (json_type, dict(json_type, **EVIL), dict(json_type, **EVIL, **{'X-Toolbox-Request': '1'})):
             with self.subTest(headers):
                 self.assertEqual(self.request('POST', '/api/shutdown', headers, '{}')[0], 403)
+        self.assert_running()
+
+    def test_request_body_limits(self):
+        headers = {'Content-Type': 'application/json', 'X-Toolbox-Request': '1'}
+        for size, status in ((1000000, 200), (1048577, 413)):   # 內容要讀完才知道有沒有超過
+            body = '{"tool":"build-runner","x":"'.ljust(size - 2, 'a') + '"}'
+            self.assertEqual(self.request('POST', '/api/focus', headers, body)[0], status)
+        self.assertEqual(self.request('POST', '/api/focus', headers, '{"tool":"中文"}'.encode())[0], 400)
+        self.assert_running()
+
+    def test_unfinished_body_does_not_block_the_hub(self):
+        own = f'Host: 127.0.0.1:{self.port}\r\n'
+        for name, headers, limit in (('other host', 'Host: evil.example\r\n', 1), ('no toolbox header', own, 1), ('allowed', own + 'X-Toolbox-Request: 1\r\n', 4)):
+            with self.subTest(name), socket.create_connection(('127.0.0.1', self.port)) as s:
+                s.sendall(f'POST /api/focus HTTP/1.1\r\n{headers}Content-Type: application/json\r\nContent-Length: 50\r\n\r\n{{'.encode())
+                time.sleep(.3)
+                started = time.time()
+                self.get('/api/health')
+                self.assertLess(time.time() - started, limit)
         self.assert_running()
 
     def test_hub_page_can_shut_down_hub(self):
