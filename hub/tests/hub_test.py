@@ -136,7 +136,7 @@ tray=subprocess.Popen(['powershell.exe','-NoProfile','-ExecutionPolicy','Bypass'
 print('tray pid',tray.pid)
 for n in ('install-rollback','update-queue','git-ref-jobs','activity-and-switch'):
     x=subprocess.run(['powershell.exe','-NoProfile','-ExecutionPolicy','Bypass','-Command',"[Console]::OutputEncoding=[Text.Encoding]::UTF8; Set-Location '%s'; & '%s'"%(REPO,os.path.join(os.path.dirname(os.path.abspath(__file__)),n+'.ps1'))],capture_output=True,env=dict(os.environ,HOME=T)); o=(x.stdout+x.stderr).decode('utf-8','replace')
-    ck('單元 '+n,all(k in o for k in {'install-rollback':['還原 True 重啟時已還原 True','占用 True True True','指標暫存壞掉 True','指標短暫占用 True','指標一直占用 True','切換版本 True'],'update-queue':['timeout: fresh=True status=stale block=[查','failed: status=stale'],'git-ref-jobs':['first=7 '],'activity-and-switch':['single: status commit busy active=2.0.0','"stopped":1']}[n]),o)
+    ck('單元 '+n,all(k in o for k in {'install-rollback':['還原 True 重啟時已還原 True','占用 True True True','指標暫存壞掉 True','指標短暫占用 True','指標一直占用 True','切換版本 True'],'update-queue':['timeout: fresh=True status=stale block=[查','failed: status=stale'],'git-ref-jobs':['first=7 '],'activity-and-switch':['single: status commit status busy active=2.0.0','outside: status commit status active=2.0.0 pinned=2.0.0','restarted: status commit status active=2.0.0 pinned=2.0.0','"stopped":1']}[n]),o)
 try:
     ck('啟動',until(lambda:req('/api/health')['ok'],40))
     iso=time.strftime('%Y-%m-%dT%H:%M:%SZ',time.gmtime(time.time()-90))

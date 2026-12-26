@@ -105,6 +105,9 @@ function Invoke-ToolUpdate($Tool, $Offer, [bool]$RestartConfirmed) {
     $holdBefore = Read-HeldToolVersion $holdStore
     $before = {
         Enter-InstallSwitch
+        # 解壓可能要一段時間：這段期間在 Hub 外啟動、換過行程或沒有回應時（status 會擲例外），版本不變
+        $now = Invoke-HubMain 'status'
+        if ($now -and (-not $running -or -not $now.managed -or $now.pid -ne $running.pid)) { throw '工具在安裝期間啟動過，版本沒有變。請關閉它，再更新一次。' }
         if ($running) {
             # 下載期間可能又開始了工作，停止前再確認一次。全部更新有工作就跳過；單獨更新只放行確認視窗列過的工作
             $busy = Invoke-HubMain 'busy'

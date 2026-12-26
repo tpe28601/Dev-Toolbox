@@ -555,6 +555,7 @@ function Get-ToolStatus($t, $Health, [switch]$Strict) {
     }
     if ($t.Installed -and $t.Manifest.web) {
         $dp = [int]$t.Manifest.web.defaultPort
+        if ($Strict) { $script:ListenCache.At = [datetime]::MinValue }   # 半秒前還沒有人在聽，不代表現在沒有
         if (-not (Test-PortFree $dp)) {
             $h = if ($Health) { $Health[$t.Id] }
                 elseif ($Strict) { Read-ToolHealth $t $dp }

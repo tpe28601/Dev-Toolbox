@@ -21,10 +21,10 @@ $toolId='code-flow'; $d=Join-Path $ToolUpdateStore $toolId
 $null=New-Item -Type Directory -Force -Path $d
 [IO.File]::WriteAllText("$d/active.txt","2.0.0")
 [IO.File]::WriteAllText("$d/pinned.txt","2.0.0")
-$script:calls=@()
+$script:calls=@();$script:first=@{managed=$true;url='test';pid=1};$script:later=$null
 function Invoke-HubMain($name){
 $script:calls+=$name
-switch($name){'status'{return @{managed=$true;url='test';pid=1}} 'version'{return '1.0.0'} 'start'{return @{url='test';pid=2}} 'busy'{return 'busy!'}}
+switch($name){'status'{if($script:later -and @($script:calls -eq 'status').Count -gt 1){return $script:later};return $script:first} 'version'{return '1.0.0'} 'start'{return @{url='test';pid=2}} 'busy'{return 'busy!'}}
 }
 function Stop-RunningTool { $script:calls+='STOP';return $true }
 function Invoke-ToolHttp { return @{ok=$false} }
@@ -36,3 +36,12 @@ try { Invoke-ToolUpdate $tool $offer $true } catch { "$_" }
 $script:calls=@();$Link.skipBusy=$true
 try { Invoke-ToolUpdate $tool $offer $true } catch { "$_" }
 "queue: $calls active=$(Read-ActiveToolVersion $d) pinned=$(Read-HeldToolVersion $d)"
+# 安裝期間才在 Hub 外啟動，或換了行程：不停止、不換版本
+$Link.skipBusy=$false;$script:first=$null;$script:later=@{managed=$false;url='test';pid=3}
+$script:calls=@()
+try { Invoke-ToolUpdate $tool $offer $false } catch { }
+"outside: $calls active=$(Read-ActiveToolVersion $d) pinned=$(Read-HeldToolVersion $d)"
+$script:first=@{managed=$true;url='test';pid=1};$script:later=@{managed=$true;url='test';pid=3}
+$script:calls=@()
+try { Invoke-ToolUpdate $tool $offer $true } catch { }
+"restarted: $calls active=$(Read-ActiveToolVersion $d) pinned=$(Read-HeldToolVersion $d)"

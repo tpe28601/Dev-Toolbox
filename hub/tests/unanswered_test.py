@@ -73,6 +73,17 @@ class UnansweredTool(HubTestCase):
             self.assertEqual(self.clear(data)['error']['code'], 'TOOL_UNKNOWN')
         self.assertTrue(os.path.isdir(data))
 
+    def test_port_taken_just_after_the_overview_was_read(self):
+        port = self.add_tool('build-runner', 'tools/Build-Runner')
+        data = self.add_data()
+        self.start_hub()
+        self.assertEqual(self.overview(), (None, False))   # Hub 會記住監聽表半秒
+        with socket.socket() as silent:
+            silent.bind(('127.0.0.1', port))
+            silent.listen(5)
+            self.assertEqual(self.clear(data)['error']['code'], 'TOOL_UNKNOWN')
+        self.assertTrue(os.path.isdir(data))
+
     def test_other_program_on_port_does_not_block(self):
         port = self.add_tool('build-runner', 'tools/Build-Runner')
         data = self.add_data()
