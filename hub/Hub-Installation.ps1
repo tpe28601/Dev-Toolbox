@@ -18,8 +18,9 @@ function Get-HubUpdateStore([string]$Root, [string]$LegacyStore, [string]$Runnin
     return $LegacyStore
 }
 
-# 決定要執行哪一版 Hub。上次更新到一半中斷時先改回原本的版本，再從安裝資料夾重新判斷，不繼續執行還沒確認能用的新版。
-# 回傳 @{ Dir = 要執行的資料夾; Repair = Restore-InterruptedUpdate 的結果 }
+# Decide which Hub to run. If the last update was cut off, go back first and decide again from the installation folder,
+# so a new version that was never confirmed does not keep running.
+# Returns @{ Dir = folder to run; Repair = result of Restore-InterruptedUpdate }. Keep this file ASCII: it has no BOM.
 function Resolve-ActiveHub([string]$Store, [string]$Root, [string]$RunningRoot, [string]$RunningVersion) {
     $repair = Restore-InterruptedUpdate $Store 'dev-toolbox'
     if ($null -ne $repair.version) {
