@@ -68,7 +68,7 @@ def activity():
             r=res[name]=req('/api/activity?limit=40',h=h); print('   ',label,name,'->',r.get('_status',200),json.dumps(r,ensure_ascii=False)[:900],flush=True)
         if label=='新版':
             a=res['全部']; ck('三筆都讀得到',a.get('ok') and a['today']['total']==3 and a['today']['fail']==1,a.get('today'))
-            ck('標題',sorted(x['title'] for x in a.get('result',[]))[:0]==[] and len(a.get('result',[]))==3,[x['title'] for x in a.get('result',[])])
+            ck('標題',{x['title'] for x in a.get('result',[])}=={'抓取遠端','建工作樹：x','本地同步：a → b 等 2 個'} and len(a['result'])==3,[x['title'] for x in a.get('result',[])])
             for n in ('只有 fetch','只有 worktree'): ck(n,res[n].get('ok') and res[n]['today']['total']==1 and res[n]['today']['fail']==0,res[n].get('today'))
         else: ck('舊版重現錯誤',all(res[n].get('_status',200)>=400 or not res[n].get('ok') for n in ('只有 fetch','只有 worktree','全部')),{n:res[n].get('_status',200) for n in res})
 

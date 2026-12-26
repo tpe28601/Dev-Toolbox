@@ -213,7 +213,7 @@ class Soak(HubTestCase):
         def drop():   # 送出要求後馬上斷線
             with socket.socket() as s:
                 s.connect(('127.0.0.1', self.port))
-                s.sendall(f'GET /ui/app.js HTTP/1.1\r\nHost: 127.0.0.1:{self.port}\r\n\r\n'.encode())
+                s.sendall(f'GET /app.js HTTP/1.1\r\nHost: 127.0.0.1:{self.port}\r\n\r\n'.encode())
 
         def restart():
             self.ok('/api/tools/start', {'id': ID})

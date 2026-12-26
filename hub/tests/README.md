@@ -10,7 +10,7 @@
 | `python hub\tests\responsive_test.py` | 等工具、Python 或刪除檔案時，Hub 照常回應 |
 | `python hub\tests\unanswered_test.py` | 在 Hub 外啟動的工具沒有回應時，不刪除資料、不換版本 |
 | `python hub\tests\start_error_test.py` | 啟動失敗的原因會留著，直到再次啟動 |
-| `python hub\tests\recovery_test.py` | 安裝到一半中斷後的復原（會執行 `interrupted-update.ps1`） |
+| `python hub\tests\recovery_test.py` | 安裝或更新 Hub 到一半中斷後的復原（會執行 `interrupted-update.ps1`） |
 | `python hub\tests\hub_test.py` | 啟動、切換版本、全部更新、通知、重設、更新 Hub；也會執行其他 `.ps1` |
 | `python hub\tests\update_test.py <項目> <repo>` | 背景安裝與取消；項目是 `activity`、`download`、`extract`、`batch`、`hubself`、`ui` |
 | `python hub\tests\soak_test.py --minutes 120 --kills 100` | 長時間反覆操作，看記憶體、控制代碼和回應時間；安裝時隨機強制結束 Hub，看能不能復原 |

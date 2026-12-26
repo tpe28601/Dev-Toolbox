@@ -35,6 +35,15 @@ const toast = (t) => `document.body.innerText.includes('${t}')`;
 try {
   await send('Runtime.enable'); await send('Page.enable'); await send('Network.enable');
   await send('Page.navigate', { url: hub + '/?page=dash' });
+  // Hub 選單的鍵盤操作：選完、取消確認或按 Tab 之後，焦點回到原本的地方
+  const key = async (k, code, modifiers = 0) => { for (const type of ['keyDown', 'keyUp']) await send('Input.dispatchKeyEvent', { type, key: k, code: k, windowsVirtualKeyCode: code, modifiers, ...(k === 'Enter' && type === 'keyDown' ? { text: '\r' } : {}) }); };
+  const menuOpen = `!!document.querySelector('.hub-menu')`, focused = `document.activeElement.id`;
+  await until(shown('hubCard'));
+  await ev(`${id('hubCard')}.focus()`); await key('Enter', 13); await until(menuOpen);
+  await ev(`[...document.querySelectorAll('.hub-menu__item')].at(-1).focus()`); await key('Enter', 13); await until(shown('confirmCancel'), 5); await key('Escape', 27);
+  ck('取消關閉 HUB 後焦點回到 Hub 選單', await until(`${focused} === 'hubCard'`, 5), await ev(focused));
+  await key('Enter', 13); await until(menuOpen); await key('Tab', 9, 8);
+  ck('Shift+Tab 關閉選單並移到前一個', !await ev(menuOpen) && await ev(focused) === 'navSettings', await ev(focused));
   // 總覽：Hub 有新版
   ck('總覽提示 Hub 新版', await until(shown('hubNotice'), 25) && /9\.9\.9/.test(await ev(text('hubNoticeText'))), await ev(text('hubNoticeText')));
   ck('可以更新的數字包含 Hub', /Hub v9\.9\.9/.test(await until(`/Hub v9/.test(${metrics}) && ${metrics}`)), await ev(metrics)); await shot('1-dash');
