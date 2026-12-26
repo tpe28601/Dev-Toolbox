@@ -2400,8 +2400,8 @@ function renderLibrary() {
   const fingerprint = JSON.stringify([state.loaded, rows, state.busy, offers, hasFeature('install-cancel')]);
   if (fingerprint === libraryFingerprint) return;
   libraryFingerprint = fingerprint;
-  closeMoreMenu();   // 清單要重建：開著的「⋯」選單對應的按鈕會被換掉
   const list = $('libraryList');
+  if (openMenu && list.contains(openMenu.button)) closeMoreMenu();   // 清單要重建，開著的「⋯」選單對應的按鈕會被換掉
   const focusKey = list.contains(document.activeElement) ? document.activeElement.dataset.focusKey : null;
   const fragment = document.createDocumentFragment();
   if (!state.loaded) fragment.append(el('p', 'tb-muted', '讀取中…'));
@@ -2568,11 +2568,13 @@ function toggleMenu(b, items) {
       it.append(mark);
       it.title = '在新分頁開啟';
     }
-    it.addEventListener('click', () => { closeMoreMenu(); action(); });
+    // 先把焦點還給開選單的按鈕：動作開了視窗，關閉後才回得來
+    it.addEventListener('click', () => { closeMoreMenu(); b.focus(); action(); });
     menu.append(it);
   }
   // 鍵盤：方向鍵在選項間移動（循環），Home／End 到第一／最後一項
   menu.addEventListener('keydown', (e) => {
+    if (e.key === 'Tab') { closeMoreMenu(); b.focus(); return; }   // 選單在頁面最後面：從按鈕的位置往前或往後移
     const list = [...menu.querySelectorAll('[data-menu-item]')];
     const i = list.indexOf(document.activeElement);
     const next = { ArrowDown: i + 1, ArrowRight: i + 1, ArrowUp: i - 1, ArrowLeft: i - 1, Home: 0, End: list.length - 1 }[e.key];
