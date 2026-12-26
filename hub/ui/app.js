@@ -1547,12 +1547,13 @@ function paintPick(tool, r) {
   const setTip = (text, warn) => { tip.textContent = text; tip.classList.toggle('tb-callout--warn', Boolean(warn)); tip.classList.toggle('tb-hidden', !text); };
   const current = r.version === tool.version;
   const older = tool.version && compareVersions(r.version, tool.version) < 0;
-  btn.disabled = current || Boolean(r.blocked) || !(r.installable || r.stored || r.bundled) || Boolean(state.busy[tool.id]);
+  btn.disabled = current || Boolean(r.blocked) || !(r.installable || r.stored || r.bundled) || Boolean(state.busy[tool.id]) || unsure(tool);
   btn.textContent = current ? '目前版本' : r.blocked ? '不能退回' : r.bundled ? `改回 v${r.version}` : !(r.installable || r.stored) ? '沒有安裝套件'
     : !tool.version ? `安裝 v${r.version}` : older ? `退回 v${r.version}` : `更新到 v${r.version}`;
   btn.onclick = () => pickVersion(tool, r);
   if (current) return;
-  if (r.blocked) setTip(r.blocked, true);
+  if (unsure(tool)) setTip(unsureText(tool), true);
+  else if (r.blocked) setTip(r.blocked, true);
   else if (r.bundled) setTip('這是工具資料夾裡原本的版本，不用下載。');
   else if (!(r.installable || r.stored)) setTip('這一版發布時沒有附 Hub 能安裝的套件。', true);
   else if (older) setTip('退回後會停在這一版，不再提醒更新；要更新時再從這裡選新版。工具的資料和設定不會跟著退回。');
@@ -1655,7 +1656,8 @@ function renderUpdateButton(button, tool) {
   const updating = Boolean(tool && state.busy[tool.id] === 'update');
   button.classList.toggle('tb-hidden', !offer);
   // 啟動／停止等其他處理中只停用按鈕，文字維持「下載更新」；真的在更新時才顯示「下載並安裝中…」
-  button.disabled = !offer || Boolean(tool && state.busy[tool.id]);
+  button.disabled = !offer || Boolean(tool && (state.busy[tool.id] || unsure(tool)));
+  button.title = tool && unsure(tool) ? unsureText(tool) : '';
   button.textContent = offer ? (updating ? '下載並安裝中…' : `下載更新 v${offer.version}`) : '';
 }
 
@@ -2392,8 +2394,10 @@ function openLink(t) {
 
 function renderLibrary() {
   renderUpdateAllButton();
-  const rows = state.tools.map(({ id, name, source, hidden, version, held, desc, url, path, dataPath, icon, error, web, cli, installed, canUpdate, repo }) =>
-    ({ id, name, source, hidden, version, held, desc, url, path, dataPath, icon, error, web, cli, installed, canUpdate, repo }));
+  const rows = state.tools.map((t) => {
+    const { id, name, source, hidden, version, held, desc, url, path, dataPath, icon, error, web, cli, installed, canUpdate, repo } = t;
+    return { id, name, source, hidden, version, held, desc, url, path, dataPath, icon, error, web, cli, installed, canUpdate, repo, blocked: unsure(t) ? unsureText(t) : '' };
+  });
   // 已安裝、可更新的官方工具：檢查有沒有新版（共用工具頁的快取），有就在列上顯示「更新」
   for (const t of state.tools) if (t.installed && t.canUpdate) ensureUpdateCheck(t);
   const offers = rows.map((t) => updateChecks.get(t.id)?.offer?.version || '');
@@ -2443,7 +2447,8 @@ function renderLibrary() {
         const upd = el('button', 'tb-btn tb-btn--primary hub-lib-update');
         upd.type = 'button';
         upd.dataset.focusKey = t.id + ':update';
-        upd.disabled = Boolean(state.busy[t.id]);
+        upd.disabled = Boolean(state.busy[t.id] || t.blocked);
+        upd.title = t.blocked;
         upd.classList.toggle('is-busy', updating);
         upd.innerHTML = icon('download');
         upd.append(document.createTextNode(updating ? '更新中…' : `更新 v${offer.version}`));
@@ -2488,8 +2493,8 @@ function renderLibrary() {
         more.push(['回報問題', 'bug', () => openExternal(`https://github.com/${t.repo}/issues/new`), false, true]);
         more.push(['在 GitHub 查看', 'github', () => openExternal(`https://github.com/${t.repo}`), false, true]);
       }
-      if (t.source === 'managed') more.push(['解除安裝', 'circle-x', () => confirmToolCleanup(t, 'uninstall'), true]);
-      if (t.dataPath) more.push(['清除資料', 'trash-2', () => confirmToolCleanup(t, 'clearData'), true]);
+      if (t.source === 'managed') more.push(['解除安裝', 'circle-x', () => confirmToolCleanup(t, 'uninstall'), true, false, t.blocked]);
+      if (t.dataPath) more.push(['清除資料', 'trash-2', () => confirmToolCleanup(t, 'clearData'), true, false, t.blocked]);
       if (more.length) slotMore.append(moreMenu(t, more));
       actions.append(slotUpdate, slotToggle, slotMain, slotMore);
       row.append(glyph, info, actions);
@@ -2545,7 +2550,7 @@ function moreMenu(t, items) {
   return b;
 }
 
-// items：[文字, 圖示, 動作, 是否危險, 是否開外部網站]，或自己做好的元素
+// items：[文字, 圖示, 動作, 是否危險, 是否開外部網站, 不能用的原因]，或自己做好的元素
 function toggleMenu(b, items) {
   const wasMine = openMenu && openMenu.button === b;
   closeMoreMenu();
@@ -2554,10 +2559,10 @@ function toggleMenu(b, items) {
   menu.setAttribute('role', 'menu');
   for (const item of items) {
     if (item instanceof Element) { menu.append(item); continue; }
-    const [label, ic, action, danger, external] = item;
+    const [label, ic, action, danger, external, blocked] = item;
     const it = el('button', 'hub-menu__item' + (danger ? ' hub-menu__item--danger' : ''));
     it.type = 'button';
-    it.dataset.menuItem = '';
+    if (blocked) { it.disabled = true; it.title = blocked; } else it.dataset.menuItem = '';
     it.setAttribute('role', 'menuitem');
     it.innerHTML = icon(ic, { anim: 'pop' });
     it.append(el('span', '', label));

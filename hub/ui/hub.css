@@ -184,6 +184,7 @@
 .hub-ext .tb-icon, .hub-about__link .hub-ext .tb-icon { width: 13px; height: 13px; }
 .hub-about__link .hub-ext { margin-inline-start: 0; }
 .hub-menu__item--danger:hover, .hub-menu__item--danger:focus-visible { background: var(--tb-danger-soft); }
+.hub-menu__item:disabled { opacity: .5; cursor: not-allowed; background: none; }
 
 /* 設定：Python 路徑完整顯示（可換行、可選取複製，滑過也有完整路徑） */
 .hub-py-path { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; user-select: text; }
