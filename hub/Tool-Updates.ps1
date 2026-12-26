@@ -559,6 +559,7 @@ function Repair-ToolStore([string]$ToolStore, [string]$Id) {
         # 內容不完整代表寫到一半就中斷，那時還沒開始替換
         if ($lines.Count -ge 5) { $journal = @{ From = $lines[0]; To = $lines[1]; Held = $lines[2]; Current = $lines[3] } }
     }
+    $moved = $true
     foreach ($stage in @(Get-ChildItem -LiteralPath $ToolStore -Directory -Force | Where-Object { $_.Name -cmatch '^\.stage-[0-9a-f]{8}$' -and -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) })) {
         # stale 是被換下來的同一版：新的沒有放好、不完整，或還沒確認能用時，搬回去。
         # 搬不動就留著，下次再試；認不出是哪一版的也留著，因為可能是唯一的一份
@@ -577,7 +578,7 @@ function Repair-ToolStore([string]$ToolStore, [string]$Id) {
                 if (-not [IO.Directory]::Exists($destination)) { [IO.Directory]::Move($stale, $destination) }
             }
             $result.leftovers += $stage.FullName
-        } catch { }
+        } catch { $moved = $false }
     }
     $active = "$(Read-ActiveToolVersion $ToolStore)"
     $pointerEmpty = -not $active -and [IO.File]::Exists((Join-Path $ToolStore 'active.txt'))
@@ -615,7 +616,7 @@ function Repair-ToolStore([string]$ToolStore, [string]$Id) {
     if ($restoreHeld) {
         if ($journal.Held) { Write-FlushedText (Join-Path $ToolStore 'pinned.txt') $journal.Held } else { [IO.File]::Delete((Join-Path $ToolStore 'pinned.txt')) }
     }
-    Remove-UpdateJournal $ToolStore
+    if ($moved) { Remove-UpdateJournal $ToolStore }   # 還有備份搬不回去時留著紀錄，下次才知道要換回哪一份
     return $result
 }
 

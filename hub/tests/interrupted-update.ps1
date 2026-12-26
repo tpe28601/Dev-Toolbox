@@ -115,6 +115,14 @@ Test-Case '版本資料夾壞掉時換回完整的備份' (Restart-Hub) '0.0.1  
 New-Case -Stored; Add-Version "$dir/.stage-0123abcd/stale" '0.0.2' 'older two'
 Test-Case '已經裝好、只差刪除舊檔' (Restart-Hub) '0.0.1  old two 0'
 
+if ($env:OS -eq 'Windows_NT') {   # 其他系統可以搬動使用中的檔案，測不到
+    New-Case -Stored; Stop-InstallAt 'after'
+    $hold = [IO.File]::Open("$dir/0.0.2/web.ps1", 'Open', 'Read', 'Read')
+    $first = Restart-Hub
+    $hold.Dispose()
+    Test-Case '新檔案被占用時備份和紀錄都留著，放開後換回來' "$first / $(Restart-Hub)" '0.0.1  new two 2 / 0.0.1  old two 0'
+} else { 'PASS 新檔案被占用（只在 Windows 測）' }
+
 # 新版可能已經升級資料，舊版打不開（KVM Scope 0.8.0）
 function Test-DataFloor($name, $from, $to, $current, $active, $expected) {
     $script:id = 'kvm-scope'; $script:dir = Join-Path $store $id
