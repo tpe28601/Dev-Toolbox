@@ -1,10 +1,12 @@
 """安裝或更新到一半中斷後的復原。用法：python recovery_test.py [PowerShell 執行檔]"""
+import json
 import os
+import shutil
 import subprocess
 import time
 import unittest
 
-from hub_fixture import SHELL, HubTestCase
+from hub_fixture import REPO, SHELL, HubTestCase, free_port
 
 
 class InterruptedUpdate(HubTestCase):
@@ -82,6 +84,109 @@ class InterruptedUpdate(HubTestCase):
         self.hub.wait(20)
         self.reader.join(5)
         self.text = b''.join(self.output).decode('utf-8', 'replace')
+
+
+class InterruptedHubUpdate(HubTestCase):
+    """Hub 自己更新到一半中斷：重開時要直接用原本的版本，新版壞掉也一樣。"""
+    SERVE = '-OpenBrowser -InstallationRoot $InstallationRoot'
+
+    def setUp(self):
+        super().setUp()
+        with open(os.path.join(REPO, 'tool.json'), encoding='utf-8') as f:
+            self.old = json.load(f)
+        path = os.path.join(self.inst, 'hub', 'hub.ps1')   # serve 會開瀏覽器，也不能指定 port 和資料夾
+        with open(path, encoding='utf-8-sig', newline='') as f:
+            text = f.read()
+        self.assertEqual(text.count(self.SERVE), 1)
+        with open(path, 'w', encoding='utf-8-sig', newline='') as f:
+            f.write(text.replace(self.SERVE, '-Port $env:HUBTEST_PORT -Force -InstallationRoot $InstallationRoot -DataDir $env:HUBTEST_DATA'))
+        self.store = os.path.join(self.inst, 'updates', 'dev-toolbox')
+
+    def add_hub(self, version, broken=None):
+        path = os.path.join(self.store, version)
+        for name in ('hub', 'ui-kit'):
+            shutil.copytree(os.path.join(self.inst, name), os.path.join(path, name))
+        with open(os.path.join(path, 'tool.json'), 'w', encoding='utf-8') as f:
+            json.dump(dict(self.old, version=version), f)
+        if broken:
+            with open(os.path.join(path, 'hub', broken), 'w') as f:
+                f.write('if ( {{{')
+        return path
+
+    def interrupt(self, before=''):
+        for name, text in (('active.txt', '9.9.9'), ('previous.txt', f'{before}\n9.9.9\n\n{before or self.old["version"]}\n')):
+            with open(os.path.join(self.store, name), 'w', newline='') as f:
+                f.write(text)
+
+    def reopen(self, root, script='hub.ps1'):
+        """開 Hub，回傳實際執行的版本。"""
+        self.port = free_port()
+        data = os.path.join(self.root, 'data')
+        args = ['serve'] if script == 'hub.ps1' else ['-Port', str(self.port), '-Force', '-DataDir', data]
+        if root != self.inst or script != 'hub.ps1':
+            args += ['-InstallationRoot', self.inst]
+        with open(os.path.join(self.root, 'hub.log'), 'wb') as log:
+            hub = subprocess.Popen([SHELL, '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', os.path.join(root, 'hub', script), *args],
+                                   env=dict(self.env, HUBTEST_PORT=str(self.port), HUBTEST_DATA=data), stdout=log, stderr=log)
+        try:
+            def version():
+                if hub.poll() is not None:
+                    return 'exited'
+                try:
+                    return self.get('/api/health')['version']
+                except OSError:
+                    return None
+            found = self.until(version, 60)
+            if found != 'exited':
+                self.post('/api/shutdown')
+                hub.wait(20)
+        finally:
+            if hub.poll() is None:
+                hub.kill()
+                hub.wait()
+        if found == 'exited':
+            with open(os.path.join(self.root, 'hub.log'), encoding='utf-8', errors='replace') as f:
+                print(f.read()[-2000:])
+        return found
+
+    def test_goes_back_at_once(self):
+        self.add_hub('9.9.9')
+        self.interrupt()
+        self.assertEqual(self.reopen(self.inst), self.old['version'])
+        self.assertFalse(os.path.exists(os.path.join(self.store, 'previous.txt')))
+
+    def test_goes_back_when_the_new_version_cannot_start(self):
+        for broken in ('hub.ps1', 'Hub-Web.ps1'):
+            with self.subTest(broken):
+                shutil.rmtree(self.store, True)
+                self.add_hub('9.9.9', broken)
+                self.interrupt()
+                self.assertEqual(self.reopen(self.inst), self.old['version'])
+
+    def test_goes_back_to_an_updated_version(self):
+        self.add_hub('9.9.8')
+        self.add_hub('9.9.9', 'hub.ps1')
+        self.interrupt('9.9.8')
+        self.assertEqual(self.reopen(self.inst), '9.9.8')
+
+    def test_started_by_an_older_launcher(self):
+        """安裝資料夾的啟動檔不會跟著更新，舊的會直接執行新版：由新版自己改回去。"""
+        for script in ('hub.ps1', 'Hub-Web.ps1'):
+            for before in ('', '9.9.8'):
+                with self.subTest(script=script, before=before):
+                    shutil.rmtree(self.store, True)
+                    if before:
+                        self.add_hub(before)
+                    new = self.add_hub('9.9.9')
+                    self.interrupt(before)
+                    self.assertEqual(self.reopen(new, script), before or self.old['version'])
+
+    def test_finished_update_stays(self):
+        new = self.add_hub('9.9.9')
+        self.interrupt()
+        os.remove(os.path.join(self.store, 'previous.txt'))
+        self.assertEqual(self.reopen(self.inst), '9.9.9')
+        self.assertEqual(self.reopen(new), '9.9.9')
 
 
 if __name__ == '__main__':

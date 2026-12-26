@@ -18,6 +18,17 @@ function Get-HubUpdateStore([string]$Root, [string]$LegacyStore, [string]$Runnin
     return $LegacyStore
 }
 
+# 決定要執行哪一版 Hub。上次更新到一半中斷時先改回原本的版本，再從安裝資料夾重新判斷，不繼續執行還沒確認能用的新版。
+# 回傳 @{ Dir = 要執行的資料夾; Repair = Restore-InterruptedUpdate 的結果 }
+function Resolve-ActiveHub([string]$Store, [string]$Root, [string]$RunningRoot, [string]$RunningVersion) {
+    $repair = Restore-InterruptedUpdate $Store 'dev-toolbox'
+    if ($null -ne $repair.version) {
+        $RunningRoot = $Root
+        $RunningVersion = ([IO.File]::ReadAllText((Join-Path $Root 'tool.json')) | ConvertFrom-Json).version
+    }
+    return @{ Dir = (Resolve-ToolUpdateDir $Store 'dev-toolbox' $RunningVersion $RunningRoot); Repair = $repair }
+}
+
 function Save-HubLaunchFile([string]$Path, [byte[]]$Bytes, [switch]$Replace) {
     $pending = "$Path.$([guid]::NewGuid().ToString('N')).tmp"
     $backup = "$pending.bak"
@@ -76,6 +87,8 @@ if ($MyInvocation.InvocationName -ne '.') {
     $version = ([IO.File]::ReadAllText((Join-Path $root 'tool.json')) | ConvertFrom-Json).version
     $store = Join-Path $root 'updates'
     if (-not [IO.Directory]::Exists($store)) { $store = Get-HubLegacyStore $root $data }
+    # The Tool-Updates.ps1 in this folder can be too old to have this function.
+    if (Get-Command Restore-InterruptedUpdate -ErrorAction SilentlyContinue) { [void](Restore-InterruptedUpdate $store 'dev-toolbox') }
     $active = Resolve-ToolUpdateDir $store 'dev-toolbox' $version $root
     if ($active -ne $root) {
         & powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File (Join-Path $active 'hub\hub.ps1') -InstallationRoot $root @args

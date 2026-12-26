@@ -51,9 +51,11 @@ $HubLibraryStore = Get-HubLegacyStore $InstallationRoot (Get-HubDataRoot)
 $ToolUpdateStore = Get-HubUpdateStore $InstallationRoot $HubLibraryStore $HubRoot
 $HubLibraryDataStore = $HubLibraryStore   # Tool-Library.ps1 存 library.json 與圖示的位置（Hub-Web 用 -DataDir 時才會不同）
 $hubVersion = (Read-JsonFile (Join-Path $HubRoot 'tool.json')).version
-$activeHubDir = Resolve-ToolUpdateDir $ToolUpdateStore 'dev-toolbox' $hubVersion $HubRoot
+$activeHubDir = (Resolve-ActiveHub $ToolUpdateStore $InstallationRoot $HubRoot $hubVersion).Dir
 if ($activeHubDir -ne $HubRoot) {
-    $PSBoundParameters['InstallationRoot'] = $InstallationRoot
+    # 安裝資料夾裡的那一版自己知道位置，而且舊版的啟動檔不一定有這個參數
+    if ($activeHubDir -eq $InstallationRoot) { [void]$PSBoundParameters.Remove('InstallationRoot') }
+    else { $PSBoundParameters['InstallationRoot'] = $InstallationRoot }
     & (Join-Path $activeHubDir 'hub\hub.ps1') @PSBoundParameters
     exit $LASTEXITCODE
 }

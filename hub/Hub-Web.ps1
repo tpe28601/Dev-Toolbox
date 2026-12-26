@@ -50,8 +50,9 @@ $script:HubLibraryDataStore = if ($DataDir) { Get-HubLegacyStore $InstallationRo
 $script:ToolUpdateOffers = @{}
 $script:ToolPickOffers = @{}     # 使用者在版本清單選的版本，和一般更新分開記
 # 上次更新 Hub 到一半中斷時，先改回原本的版本。READY 之前不能輸出文字
-$script:HubRepair = Restore-InterruptedUpdate $ToolUpdateStore 'dev-toolbox'
-$activeHubDir = Resolve-ToolUpdateDir $ToolUpdateStore 'dev-toolbox' $script:HubManifest.version $HubRoot
+$activeHub = Resolve-ActiveHub $ToolUpdateStore $InstallationRoot $HubRoot $script:HubManifest.version
+$script:HubRepair = $activeHub.Repair
+$activeHubDir = $activeHub.Dir
 if ($activeHubDir -ne $HubRoot) {
     $launch = @{ InstallationRoot = $InstallationRoot; DataDir = $script:DataDir; OpenBrowser = $OpenBrowser; Force = $Force }
     if ($script:PortExplicit) { $launch.Port = $Port }
