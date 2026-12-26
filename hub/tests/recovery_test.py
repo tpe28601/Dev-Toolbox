@@ -21,7 +21,7 @@ class InterruptedUpdate(HubTestCase):
                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         output = r.stdout.decode('utf-8', 'replace')
         print(output)
-        self.assertEqual((r.returncode, 'FAIL' in output, output.count("PASS")), (0, False, 35), output)
+        self.assertEqual((r.returncode, 'FAIL' in output, output.count("PASS")), (0, False, 37), output)
 
     def test_hub_goes_back_to_previous_version_on_start(self):
         store = os.path.join(self.inst, 'updates', 'build-runner')
@@ -60,7 +60,8 @@ class InterruptedUpdate(HubTestCase):
         self.assertIn('.stage-0123abcd', self.text)
 
     def test_unfinished_removal_is_cleaned_up(self):
-        trash = [os.path.join(base, '.removed-' + '0' * 32) for base in (os.path.join(self.inst, 'updates'), self.tool_data)]
+        trash = [os.path.join(base, '.removed-' + '0' * 32) for base in (
+            os.path.join(self.inst, 'updates'), os.path.join(self.inst, 'updates', 'build-runner'), self.tool_data)]
         for path in trash:
             os.makedirs(os.path.join(path, 'x'))
         self.start_hub()

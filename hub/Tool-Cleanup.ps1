@@ -69,6 +69,10 @@ function Get-ToolCleanupProduct([string]$Store, [string]$Id, [string[]]$ProcessT
         $r.note = '這個工具的資料夾是連結（junction），不跟隨，整個略過。'
         return [pscustomobject]$r
     }
+    if ([IO.File]::Exists((Join-Path $toolStore 'previous.txt'))) {
+        $r.note = '上次更新沒有完成，還可能要換回原本的版本，整個略過。重新開啟 Hub 後再試。'
+        return [pscustomobject]$r
+    }
     $activeText = $null
     try { $activeText = Read-ActiveToolVersion $toolStore } catch { }
     $active = if ($activeText) { ConvertTo-ToolVersion $activeText }

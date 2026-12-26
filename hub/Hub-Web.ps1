@@ -87,8 +87,8 @@ function Restore-InterruptedTools {
         elseif ($null -ne $r.version) { $done.notes += "$($s[1]) 上次更新沒有完成，已改用 $(if ($r.version) { "v$($r.version)" } else { '更新前的狀態' })。" }
         foreach ($path in $r.unknown) { $done.notes += "$($s[1]) 有認不出內容的備份，沒有刪除：$path" }
     }
-    # 解除安裝或清除資料時已經移走、但沒有刪完的
-    foreach ($root in $ToolUpdateStore, (Get-ToolDataRoot)) {
+    # 解除安裝、清除資料或清理舊版時已經移走、但沒有刪完的
+    foreach ($root in @($ToolUpdateStore, (Get-ToolDataRoot)) + @($script:ToolReleaseRepos.Keys | ForEach-Object { Join-Path $ToolUpdateStore $_ })) {
         $done.folders += @(Get-ChildItem -LiteralPath $root -Directory -Force -ErrorAction SilentlyContinue |
             Where-Object { $_.Name -cmatch '^\.removed-[0-9a-f]{32}$' -and -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) } | ForEach-Object FullName)
     }

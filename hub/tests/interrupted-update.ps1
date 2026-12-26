@@ -123,6 +123,12 @@ if ($env:OS -eq 'Windows_NT') {   # 其他系統可以搬動使用中的檔案�
     Test-Case '新檔案被占用時備份和紀錄都留著，放開後換回來' "$first / $(Restart-Hub)" '0.0.1  new two 2 / 0.0.1  old two 0'
 } else { 'PASS 新檔案被占用（只在 Windows 測）' }
 
+. (Join-Path $repo 'hub/Tool-Cleanup.ps1')
+New-Case -Stored -Active '0.0.3'; Add-Version "$dir/0.0.3" '0.0.3' 'three'
+Test-Case '清理舊版：保留目前版和前一版' "$((Get-ToolCleanupProduct $store $id @()).cleanable.version)" '0.0.1'
+Write-UpdateJournal $dir '0.0.1' '0.0.3' '0.0.1'
+Test-Case '清理舊版：更新沒有完成時整個略過' "$((Get-ToolCleanupProduct $store $id @()).cleanable.version)" ''
+
 # 新版可能已經升級資料，舊版打不開（KVM Scope 0.8.0）
 function Test-DataFloor($name, $from, $to, $current, $active, $expected) {
     $script:id = 'kvm-scope'; $script:dir = Join-Path $store $id
