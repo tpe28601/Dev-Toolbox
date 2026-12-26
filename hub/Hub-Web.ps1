@@ -1149,6 +1149,7 @@ function Get-ToolsView($Tools, [hashtable]$Health) {
         $local = $t.Installed -and $t.Source -ne 'link'
         if ($local) { $running = Get-ToolStatus $t $Health }
         if ($running -and -not $running.managed) { $external[$t.Id] = $running.url }
+        if ($running) { $script:ToolStartErrors.Remove($t.Id); $script:ToolCrashes.Remove($t.Id) }   # 已經能用了，之後關閉時不要再顯示舊的失敗
         $dataPath = $null
         if ($t.Source -in 'catalog','managed','bundled') { $dataPath = Get-OfficialToolDataPath $t.Id }
         # 「清除資料」只在資料夾真的存在時提供
@@ -2524,7 +2525,8 @@ function Route-Request($req, $ctx) {
             Assert-ToolNotSwitching $id
             try { $st = Start-ToolBegin $id }
             catch {
-                if ($_.TargetObject.code -eq 'ENV_MISSING') { Add-ToolStartError $id $_ $false }   # 例如找不到 Python；「已在執行」之類的不算啟動失敗
+                # 例如找不到 Python、執行檔打不開；「已在執行」之類的不算啟動失敗
+                if ($_.TargetObject.code -notin 'ALREADY_RUNNING', 'ALREADY_STARTING', 'TOOL_NOT_FOUND', 'BAD_ARGS') { Add-ToolStartError $id $_ $false }
                 throw
             }
             if ($st.Done) { Send-JsonRaw $ctx ([pscustomobject]@{ ok = $true; result = $st.Result }); return }
