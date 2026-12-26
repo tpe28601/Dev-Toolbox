@@ -39,6 +39,17 @@ class StartError(HubTestCase):
         self.assertTrue(self.post('/api/tools/stop', {'id': 'build-runner'})['ok'])
         self.assertIsNone(self.tool('build-runner')['startError'])
 
+    def test_long_output_is_cut_and_keeps_chinese(self):
+        self.add_tool('build-runner', 'tools/Build-Runner')
+        with open(self.tool_file('web.py'), 'w', encoding='utf-8') as f:
+            f.write("import sys\nsys.stderr.buffer.write(('x' * 100000 + '\\nValueError: 找不到設定檔\\n').encode('utf-8'))\nsys.exit(1)\n")
+        self.start_hub()
+        self.start()
+        message = self.tool('build-runner')['startError']['message']
+        self.assertTrue(message.endswith('ValueError: 找不到設定檔'), message[-100:])
+        self.assertLess(len(message), 400)
+        self.assertGreater(len(self.get('/api/tools/log?id=build-runner')['errors']), 100000)
+
     def test_missing_entry_has_no_log(self):
         self.add_tool('build-runner', 'tools/Build-Runner')
         with open(self.tool_file('tool.json')) as f:

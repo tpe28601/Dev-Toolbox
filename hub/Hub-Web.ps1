@@ -724,8 +724,8 @@ function Step-ToolStart($St) {
         }
         $toolProc.Refresh()
         if ($toolProc.HasExited) {
-            $err = ''
-            if (Test-Path -LiteralPath $errFile) { try { $err = ' ' + ((Get-Content -LiteralPath $errFile -Tail 5) -join ' / ') } catch {} }
+            # 只帶最後幾行；總覽每 3 秒會讀一次，太長的行要截斷。完整輸出在啟動記錄
+            $err = ' ' + (((Read-LogTail $errFile).TrimEnd() -split "`r?`n" | Select-Object -Last 5 | ForEach-Object { Cut-Text $_ 200 }) -join ' / ')
             throw @{ code = 'START_FAILED'; message = "$Id 啟動即結束（exit $($toolProc.ExitCode)）$err" }
         }
         if ((Get-Date) -gt $St.Deadline) {
